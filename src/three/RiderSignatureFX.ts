@@ -355,7 +355,6 @@ export class RiderSignatureFX {
   private readonly cylinders: ActiveCylinderFx[] = [];
   private readonly ribbons: ActiveRibbon[] = [];
   private readonly scheduledPulses: ScheduledPulse[] = [];
-  private readonly scheduledHitStops: { delay: number; duration: number; timeScale: number }[] = [];
 
   // Shared lightweight geometries
   private readonly planeGeo = new THREE.PlaneGeometry(1, 1);
@@ -365,8 +364,6 @@ export class RiderSignatureFX {
   private readonly coneGeo = new THREE.ConeGeometry(0.46, 1.55, 14, 1, true);
 
   private currentImpactBoost = 0;
-  private hitStopRemaining = 0;
-  private hitStopScale = 1.0;
   private finisherDimElapsed = -1;
   private finisherDimDuration = 1.85;
 
@@ -562,14 +559,9 @@ export class RiderSignatureFX {
     const acc = capsem.accentColor;
     const mult = isSuper ? 1.35 : 1.0;
 
-    // Trigger dramatic studio dimming + tokusatsu Hit-Stop right at the 1.04s impact frame!
+    // Trigger dramatic studio dimming during finisher climax
     this.finisherDimElapsed = 0;
-    this.finisherDimDuration = isSuper ? 2.25 : 1.85;
-    this.scheduledHitStops.push({
-      delay: 1.04,
-      duration: isSuper ? 0.11 : 0.088,
-      timeScale: 0.14,
-    });
+    this.finisherDimDuration = isSuper ? 2.35 : 1.95;
 
     switch (archetype) {
       case 'zeztz_physicam': {
@@ -1497,36 +1489,20 @@ export class RiderSignatureFX {
   // ==========================================================================
   // PER-FRAME UPDATE (Dynamically oriented to live camera!)
   // ==========================================================================
-  public update(rawDt: number, camera: THREE.Camera): void {
-    // 0. Dramatic finisher dim envelope & tokusatsu Hit-Stop time-dilation
+  public update(dt: number, camera: THREE.Camera): void {
+    // 0. Dramatic finisher dim envelope
     if (this.finisherDimElapsed >= 0) {
-      this.finisherDimElapsed += rawDt;
+      this.finisherDimElapsed += dt;
       if (this.finisherDimElapsed >= this.finisherDimDuration) {
         this.finisherDimElapsed = -1;
       }
     }
 
-    for (let i = this.scheduledHitStops.length - 1; i >= 0; i--) {
-      const hs = this.scheduledHitStops[i];
-      hs.delay -= rawDt;
-      if (hs.delay <= 0) {
-        this.hitStopRemaining = Math.max(this.hitStopRemaining, hs.duration);
-        this.hitStopScale = hs.timeScale;
-        this.scheduledHitStops.splice(i, 1);
-      }
-    }
-
-    let dt = rawDt;
-    if (this.hitStopRemaining > 0) {
-      this.hitStopRemaining = Math.max(0, this.hitStopRemaining - rawDt);
-      dt = rawDt * this.hitStopScale;
-    }
-
     // 0b. Process scheduled impact bloom/rim light pulses
-    this.currentImpactBoost = Math.max(0, this.currentImpactBoost - rawDt * 2.4);
+    this.currentImpactBoost = Math.max(0, this.currentImpactBoost - dt * 2.4);
     for (let i = this.scheduledPulses.length - 1; i >= 0; i--) {
       const p = this.scheduledPulses[i];
-      p.delay -= rawDt;
+      p.delay -= dt;
       if (p.delay <= 0) {
         this.currentImpactBoost = Math.max(this.currentImpactBoost, p.strength);
         this.scheduledPulses.splice(i, 1);

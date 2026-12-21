@@ -491,11 +491,10 @@ export const FinisherScreenFXOverlay = forwardRef<FinisherScreenFXHandle>((_, re
         }
         ctx.restore();
       } else if (st.archetype === 'zeztz_exdream' && tailFade > 0.01) {
-        // Golden dreamlight corner starbursts + prismatic chromatic flare + Over Banish 8-point crest!
+        // Soft corner dreamlight rainbow halo blooms (no central starburst)
         const dreamEnv = Math.min(1, st.elapsed / 0.45) * tailFade;
         const pulse = 0.72 + 0.28 * Math.sin(st.elapsed * 5.2) + audio.overall * 0.25;
 
-        // Corner golden halo blooms
         const cornerPts = [
           [0, 0, '#ffe878'],
           [vw, 0, '#48fff0'],
@@ -510,33 +509,6 @@ export const FinisherScreenFXOverlay = forwardRef<FinisherScreenFXHandle>((_, re
           cg.addColorStop(1, 'rgba(0,0,0,0)');
           ctx.fillStyle = cg;
           ctx.fillRect(0, 0, vw, vh);
-        }
-
-        // Over Banish: Majestic 8-point golden-white dream crest starburst behind ZZZ
-        if (st.isSuper && solidDissolveFade > 0.02) {
-          ctx.save();
-          ctx.translate(vw * 0.5, cy);
-          ctx.rotate(st.elapsed * 0.28);
-          const rays = 8;
-          const outerR = Math.min(vw, vh) * (0.42 + audio.bass * 0.06);
-          const innerR = outerR * 0.14;
-          ctx.beginPath();
-          for (let r = 0; r < rays * 2; r++) {
-            const ang = (r / (rays * 2)) * Math.PI * 2;
-            const rad = r % 2 === 0 ? outerR : innerR;
-            const px = Math.cos(ang) * rad;
-            const py = Math.sin(ang) * rad;
-            if (r === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          ctx.closePath();
-          const crestGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, outerR);
-          crestGrad.addColorStop(0, `rgba(255,252,224,${(0.32 * solidDissolveFade * dreamEnv).toFixed(3)})`);
-          crestGrad.addColorStop(0.45, rgbaStr('#ffe070', 0.18 * solidDissolveFade * dreamEnv));
-          crestGrad.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = crestGrad;
-          ctx.fill();
-          ctx.restore();
         }
       }
 
@@ -700,20 +672,6 @@ export const FinisherScreenFXOverlay = forwardRef<FinisherScreenFXHandle>((_, re
           const s = drawSize * 1.55;
           ctx.fillRect(-s * 0.5, -s * 0.5, s, s);
           ctx.restore();
-        } else if (st.archetype === 'zeztz_exdream' && p.isHotCore) {
-          // Ex-Dream: 4-point twinkling starlight motes!
-          const s = drawSize * 2.1;
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y - s);
-          ctx.lineTo(p.x + s * 0.28, p.y - s * 0.28);
-          ctx.lineTo(p.x + s, p.y);
-          ctx.lineTo(p.x + s * 0.28, p.y + s * 0.28);
-          ctx.lineTo(p.x, p.y + s);
-          ctx.lineTo(p.x - s * 0.28, p.y + s * 0.28);
-          ctx.lineTo(p.x - s, p.y);
-          ctx.lineTo(p.x - s * 0.28, p.y - s * 0.28);
-          ctx.closePath();
-          ctx.fill();
         } else {
           ctx.beginPath();
           ctx.arc(p.x, p.y, drawSize, 0, Math.PI * 2);
