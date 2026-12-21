@@ -1,0 +1,28 @@
+{
+  "name": "zeztz-driver-3d",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "1:1 DX-grade 3D Kamen Rider Zeztz Driver (変身ベルト DXゼッツドライバー) simulator",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "sync-sounds": "node scripts/sync-sounds.mjs",
+    "audit:assets": "node scripts/audit-assets.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "three": "^0.176.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@types/three": "^0.176.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

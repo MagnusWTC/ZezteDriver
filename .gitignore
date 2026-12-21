@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-bilibili/
+bilibili-assets/
+*.zip
+*.local
+
+# Copyrighted DX/TV audio rips: local personal use only, never commit or deploy publicly
+public/sounds/*.mp3
+public/sounds/*.wav
+.DS_Store
+Thumbs.db
