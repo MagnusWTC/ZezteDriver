@@ -19,29 +19,116 @@ export const CORE_MECHANICAL_SOUNDS = {
   overdriveCharge: 'mech_overdrive_charge.mp3',
 } as const;
 
-function makeAudio(id: string, sharedStandby = 'insert_standby_loop.mp3'): CapsemAudioMap {
+const LORD_IDS = new Set(['extra', 'shock', 'panic', 'clear', 'lord_booster']);
+const ZEZTZ_SWIPE = new Set(['impact', 'transform', 'wing', 'stream', 'machinery', 'projection',
+  'recovery', 'barrier', 'wonder', 'gravity', 'plasma', 'code_cat', 'heart_of_impact']);
+const SPLIT_SKILLS = new Set(['code_cat', ...LORD_IDS]);
+const FULL_TAKE_ABILITIES = new Set([
+  'booster', 'punish', 'darkness', 'impact_zero', 'chaos', 'catastrom', 'orderm', 'exdream', 'agent',
+  'dawn_legend',
+]);
+
+// Only Void retains the legacy charge/release audio sequence.
+export function usesLegacyAudio(id: string): boolean {
+  return id === 'void';
+}
+
+export function getChargeFiles(id: string): string[] {
+  if (id === 'catastrom' || id === 'orderm') return [`${id}_top_1.mp3`, 'dualmare_top_2.mp3'];
+  if (usesLegacyAudio(id)) return [CORE_MECHANICAL_SOUNDS.leverPress, CORE_MECHANICAL_SOUNDS.leverPress,
+    CORE_MECHANICAL_SOUNDS.finisherCharge, CORE_MECHANICAL_SOUNDS.overdriveCharge];
+  const bank = LORD_IDS.has(id) ? 'lord' : id === 'agent' ? 'agent' : 'zeztz';
+  return [1, 2, 3, 4].map(n => `${bank}_press_${n}.mp3`);
+}
+
+// DX Dualmare (2811921, pp. 4–6): the mounting action already includes the
+// mode call. There is no separate belt-lever stage or Over Banish bank.
+function dualmareAudio(id: 'catastrom' | 'orderm'): CapsemAudioMap {
   return {
-    insertSfx: `${id}_insert.mp3`,
-    standbyLoop: sharedStandby,
-    leverCallSfx: `${id}_lever_call.mp3`,
-    henshinStandbyLoop: `${id}_mezamero_loop.mp3`,
-    henshinJingle: `${id}_henshin.mp3`,
+    insertSfx: `${id}_lever_call.mp3`,
+    standbyLoop: `${id}_awaken_loop.mp3`,
+    henshinStandbyLoop: `${id}_awaken_loop.mp3`,
+    henshinJingle: `${id}_henshin_nr.mp3`,
     abilitySfx: `${id}_ability.mp3`,
-    finisherStandbyLoop: 'finisher_standby_loop.mp3',
-    superFinisherStandbyLoop: 'over_finisher_standby_loop.mp3',
-    finisherSfx: `${id}_banish.mp3`,
-    superFinisherSfx: `${id}_over_banish.mp3`,
+    finisherStandbyLoop: 'dualmare_charge_loop.mp3',
+    finisherSfx: id === 'catastrom' ? 'catastrom_crusher.mp3' : 'orderm_ender.mp3',
   };
 }
 
+function makeAudio(id: string, sharedStandby = 'insert_standby_loop.mp3'): CapsemAudioMap {
+  const lord = LORD_IDS.has(id);
+  const legacy = usesLegacyAudio(id);
+  const name = `${id}_name.mp3`;
+  return {
+    insertSfx: lord ? 'lord_insert.mp3' : `${id}_insert.mp3`,
+    standbyLoop: sharedStandby,
+    leverCallSfx: lord ? name : `${id}_lever_call.mp3`,
+    henshinStandbyLoop: `${id}_mezamero_loop.mp3`,
+    henshinJingle: `${id}_henshin.mp3`,
+    abilitySfx: SPLIT_SKILLS.has(id) ? `${id}_skill.mp3` : `${id}_ability.mp3`,
+    ...(SPLIT_SKILLS.has(id) ? { abilityFallbackSfx: name } : {}),
+    finisherStandbyLoop: legacy ? 'finisher_standby_loop.mp3' : lord ? 'lord_charge_loop.mp3'
+      : id === 'punish' ? 'punish_charge_loop.mp3' : 'zeztz_charge_loop.mp3',
+    superFinisherStandbyLoop: legacy ? 'over_finisher_standby_loop.mp3' : lord ? 'lord_over_loop.mp3'
+      : id === 'punish' ? 'punish_over_loop.mp3' : 'zeztz_over_loop.mp3',
+    finisherSfx: lord ? `${id}_execution.mp3` : id === 'punish' ? 'punish_normal.mp3' : `${id}_banish.mp3`,
+    superFinisherSfx: lord ? `${id}_over_execution.mp3` : id === 'punish' ? 'punish_over_release.mp3' : `${id}_over_banish.mp3`,
+    ...(lord ? {
+      superFinisherFallbackIntro: 'lord_verdict.mp3',
+      finisherFallbackSfx: 'lord_execution.mp3',
+      superFinisherFallbackSfx: 'lord_over_execution.mp3',
+    } : {}),
+  };
+}
+
+/** A full take already includes the swipe. For a split take, never layer the
+ * mechanical click on the first syllable, or substitute a transformation tail. */
+export function getAbilityFiles(c: CapsemItem, installed: (file: string) => boolean): string[] {
+  const { abilitySfx, abilityFallbackSfx } = c.audio;
+  const spin = (ZEZTZ_SWIPE.has(c.id) || c.id.startsWith('legend_')) && installed('zeztz_swipe.mp3')
+    ? 'zeztz_swipe.mp3' : CORE_MECHANICAL_SOUNDS.capsemSpin;
+  if (installed(abilitySfx)) {
+    if (FULL_TAKE_ABILITIES.has(c.id) || abilitySfx.endsWith('_skill.mp3')) return [abilitySfx];
+    return [spin, abilitySfx];
+  }
+  if (!abilityFallbackSfx || !installed(abilityFallbackSfx)) return [spin];
+  const effect = `${c.id}_effect.mp3`;
+  return installed(effect) ? [spin, abilityFallbackSfx, effect] : [spin, abilityFallbackSfx];
+}
+
+// DX NOX Driver: the name belongs to insertion, unlocking plays the latch
+// release before entering the standby loop, and one unlock arms its finisher.
+function makeNoxAudio(id: 'shadow' | 'gun' | 'wolf' | 'midnight_shadow'): CapsemAudioMap {
+  const midnight = id === 'midnight_shadow';
+  const name = `${id}_lever_call.mp3`; // legacy filenames, not the playback phase
+  return {
+    insertSfx: midnight ? 'midnight_shadow_insert.mp3' : name,
+    ...(midnight ? { insertFollowupSfx: name } : {}),
+    standbyLoop: 'nox_rotation_loop.mp3',
+    leverCallSfx: 'nox_unlock.mp3',
+    henshinStandbyLoop: midnight ? 'midnight_transform_loop.mp3' : 'nox_transform_loop.mp3',
+    henshinJingle: midnight ? 'midnight_transform.mp3' : id === 'gun' ? 'gun_transform.mp3' : `${id}_henshin.mp3`,
+    abilitySfx: `${id}_skill.mp3`,
+    abilityFallbackSfx: name,
+    finisherStandbyLoop: midnight ? 'midnight_finisher_loop.mp3' : 'nox_finisher_loop.mp3',
+    finisherSfx: midnight ? 'midnight_nova_blaze.mp3' : `${id}_banish.mp3`,
+  };
+}
+
+const exdreamAudio: CapsemAudioMap = {
+  ...makeAudio('exdream', 'exdream_standby.mp3'),
+  finisherStandbyLoop: 'exdream_charge_loop.mp3',
+  superFinisherStandbyLoop: 'exdream_charge_loop.mp3',
+};
+
 /**
- * Complete Official Bandai DX Kamen Rider Zeztz Capsem Lineup (28 Capsems):
+ * Complete Official Bandai DX Kamen Rider Zeztz Capsem Lineup (33 Capsems):
  * - Physicam (3): Impact, Transform, Wing
  * - Technolom (3): Stream, Machinery, Projection
  * - Esprim (2): Recovery, Barrier
  * - Paradigm (2): Wonder, Gravity
- * - Upgrade / Super / Final / Special (7): Plasma, Booster, Catastrom, Orderm, Ex-Dream Rise, Code, Zeztz Gold
- * - Dark / Rival Riders (11): Erase, Void, Shadow, Gun, Wolf, Midnight Shadow, Punish, Extra, Shock, Panic, Darkness
+ * - Upgrade / Super / Final / Special (9): Agent, Plasma, Booster, Impact Zero, Catastrom, Orderm, Ex-Dream Rise, Code, Zeztz Gold
+ * - Dark / Rival Riders (14): Erase, Void, Shadow, Gun, Wolf, Midnight Shadow, Punish, Extra, Shock, Panic, Clear, Lord Booster, Darkness, Chaos
  */
 export const CAPSEMS: CapsemItem[] = [
   // ===================== PHYSICAM (物理系) =====================
@@ -343,10 +430,10 @@ export const CAPSEMS: CapsemItem[] = [
     id: 'booster',
     code: 'UP-02',
     nameJa: 'ブースターカプセム',
-    nameZh: '增压胶囊',
+    nameZh: 'Booster 胶囊',
     nameEn: 'Booster Capsem',
     formNameJa: 'プラズマブースター',
-    formNameZh: '等离子增压形态',
+    formNameZh: '等离子 Booster 形态',
     formNameEn: 'Plasma Booster',
     category: 'upgrade',
     categoryLabelZh: '强化系 · Upgrade',
@@ -357,13 +444,43 @@ export const CAPSEMS: CapsemItem[] = [
     strapGlowColor: '#58e8ff',
     pixelAnim: 'booster',
     callouts: {
-      lever: '增压！力量提升！',
-      henshin: '早安！等离子增压！泽·泽·泽兹！增压！',
-      ability: '增压超频！',
-      finisher: '增压终结！',
-      superFinisher: '等离子增压 超终结！',
+      lever: 'Booster！',
+      henshin: 'Good Luck！Rider！Ze-Ze-Ze-Ze-Zeztz！',
+      ability: 'Booster 超频！',
+      finisher: 'Booster Banish！',
+      superFinisher: 'Booster Over Banish！',
     },
-    audio: makeAudio('booster', 'plasma_standby.mp3'),
+    audio: makeAudio('booster', 'booster_standby.mp3'),
+  },
+  {
+    id: 'impact_zero',
+    code: 'UP-03',
+    nameJa: 'インパクトゼロカプセム',
+    nameZh: '冲击零蚀者胶囊',
+    nameEn: 'Impact Zero Capsem',
+    formNameJa: 'ゼッツ インパクトゼロ（スペシャル）',
+    formNameZh: '冲击零蚀者形态',
+    formNameEn: 'Zeztz Impact Zero',
+    category: 'upgrade',
+    categoryLabelZh: '特别强化 · Special',
+    descriptionZh: '漆黑曜石与猩红银纹涂装的冲击零蚀者特别胶囊，触发万代 DX 官方 Special 专属变身与能力音效。',
+    shellColor: '#1d1c24',
+    ledColor: '#ff2b4a',
+    accentColor: '#e4ecff',
+    strapGlowColor: '#ff2442',
+    pixelAnim: 'impact',
+    callouts: {
+      lever: 'Special！觉醒吧！觉醒吧！',
+      henshin: 'Good Morning！Rider！Zeztz·Zeztz·Zeztz！Special！',
+      ability: 'Special！零蚀冲击！',
+      finisher: 'Special Banish！Ze-Ze-Zeztz！',
+      superFinisher: 'Special Over Banish！Ze-Ze-Ze-Zeztz！',
+    },
+    audio: {
+      ...makeAudio('impact_zero', 'impact_standby.mp3'),
+      finisherSfx: 'zeztz_gold_banish.mp3',
+      superFinisherSfx: 'zeztz_gold_over_banish.mp3',
+    },
   },
   {
     id: 'catastrom',
@@ -387,10 +504,9 @@ export const CAPSEMS: CapsemItem[] = [
       lever: '灾厄！觉醒吧… 觉醒吧…',
       henshin: '破灭降临！骑士！泽兹·泽兹·泽兹！灾厄！',
       ability: '灾厄！能力破灭！',
-      finisher: '泽兹·泽兹·泽兹！灾厄粉碎！',
-      superFinisher: '泽兹·泽兹·泽兹！灾厄超粉碎！',
+      finisher: '灾厄粉碎！泽兹·泽兹·泽兹！',
     },
-    audio: makeAudio('catastrom', 'catastrom_standby.mp3'),
+    audio: dualmareAudio('catastrom'),
   },
   {
     id: 'orderm',
@@ -414,10 +530,9 @@ export const CAPSEMS: CapsemItem[] = [
       lever: '秩序！觉醒吧… 觉醒吧…',
       henshin: '解析重构！骑士！泽兹·泽兹·泽兹！秩序！',
       ability: '秩序！解析构筑！',
-      finisher: '泽兹·泽兹·泽兹！秩序贯入！',
-      superFinisher: '泽兹·泽兹·泽兹！秩序超贯入！',
+      finisher: '秩序终结！泽兹·泽兹·泽兹！',
     },
-    audio: makeAudio('orderm', 'orderm_standby.mp3'),
+    audio: dualmareAudio('orderm'),
   },
   {
     id: 'exdream',
@@ -445,7 +560,78 @@ export const CAPSEMS: CapsemItem[] = [
       finisher: '升华 宏大终结！泽兹·泽兹·泽兹！',
       superFinisher: '升华 超宏大终结！！泽·泽·泽·泽兹！',
     },
-    audio: makeAudio('exdream', 'exdream_standby.mp3'),
+    audio: exdreamAudio,
+  },
+  {
+    id: 'heart_of_impact',
+    code: 'FN-02',
+    nameJa: 'ハートオブインパクトカプセム',
+    nameZh: '冲击之心胶囊',
+    nameEn: 'Heart of Impact Capsem',
+    formNameJa: 'ゼッツ ハートオブインパクト',
+    formNameZh: '冲击之心最终形态',
+    formNameEn: 'Zeztz Heart of Impact',
+    category: 'upgrade',
+    categoryLabelZh: '最终决战 · Heart of Impact',
+    descriptionZh: '半透明珍珠白玫瑰红闪粉球形胶囊，内封红黑翠绿像素泽兹跃动剪影。装填至超梦驱动器面板触发专属心跳脉动待机，按压触发杆喊出「Full Impact!」，左右滑动旋转胶囊展开金色双翼，释放「Heart of Impact · Unleash!」究极冲击之力。',
+    shellColor: '#dfd0de',
+    ledColor: '#ff304e',
+    accentColor: '#ffe066',
+    strapGlowColor: '#ff2848',
+    pixelAnim: 'heart_of_impact',
+    modelType: 'exdream',
+    callouts: {
+      lever: 'Full Impact！觉醒吧！觉醒吧！',
+      henshin: 'Good Morning！Rider！Ze-Ze-Zeztz！Heart of Impact！Unleash！',
+      ability: '冲击之心！',
+      finisher: 'Impact Banish！',
+      superFinisher: 'Impact Over Banish！',
+    },
+    audio: {
+      insertSfx: 'heart_of_impact_insert.mp3',
+      standbyLoop: 'heart_of_impact_standby.mp3',
+      leverCallSfx: 'heart_of_impact_lever_call.mp3',
+      henshinStandbyLoop: 'heart_of_impact_mezamero_loop.mp3',
+      henshinJingle: 'heart_of_impact_henshin.mp3',
+      abilitySfx: 'impact_ability.mp3',
+      finisherStandbyLoop: 'exdream_charge_loop.mp3',
+      superFinisherStandbyLoop: 'exdream_charge_loop.mp3',
+      finisherSfx: 'impact_banish.mp3',
+      superFinisherSfx: 'impact_over_banish.mp3',
+    },
+  },
+  {
+    id: 'agent',
+    code: 'SP-05',
+    nameJa: 'エージェントカプセム',
+    nameZh: '特工胶囊',
+    nameEn: 'Agent Capsem',
+    formNameJa: 'ゼッツ エージェンドリーム',
+    formNameZh: '特工梦形态',
+    formNameEn: 'Zeztz Agendream',
+    category: 'upgrade',
+    categoryLabelZh: '剧场版 · Agendream',
+    descriptionZh: '八枚彩色编号扣环绕透明穹顶。装填后切换为珍珠白驱动器，按压扳机进入 Full Rise 待机，旋转中央胶囊展开蓝色双翼。',
+    shellColor: '#f4f8ff',
+    ledColor: '#63d5ff',
+    accentColor: '#238bff',
+    strapGlowColor: '#e6f6ff',
+    pixelAnim: 'exdream',
+    modelType: 'exdream',
+    rainbowLed: true,
+    callouts: {
+      lever: 'Full Rise！',
+      henshin: 'Agent Rider！Zeztz！Agendream！',
+      ability: 'Agent！',
+      finisher: '特工梦 · 终结！',
+      superFinisher: 'Rise Over Great Banish！',
+    },
+    audio: {
+      ...makeAudio('agent', 'agent_standby.mp3'),
+      abilitySfx: exdreamAudio.abilitySfx,
+      finisherStandbyLoop: 'agent_charge_loop.mp3',
+      superFinisherStandbyLoop: 'agent_charge_loop.mp3',
+    },
   },
   {
     id: 'code_cat',
@@ -513,19 +699,29 @@ export const CAPSEMS: CapsemItem[] = [
     category: 'rival',
     categoryLabelZh: '暗黑骑士 · Rival',
     descriptionZh: '冷冽银灰金属胶囊，诺克斯骑士（Knight Invoker）核心道具，可强行抹除目标梦境之力。',
-    shellColor: '#6d7a8c',
-    ledColor: '#bcd8ff',
-    accentColor: '#ffffff',
-    strapGlowColor: '#8eb4f0',
+    shellColor: '#7c889a',
+    ledColor: '#ffa230',
+    accentColor: '#ffe094',
+    strapGlowColor: '#ff9220',
     pixelAnim: 'dark',
+    modelType: 'knight_invoker',
     callouts: {
-      lever: '抹除！骑士唤临器！',
-      henshin: '晚安！抹除！诺克斯骑士！',
-      ability: '抹除·删除！',
-      finisher: '抹除 粉碎！',
-      superFinisher: '抹除 超粉碎！',
+      lever: '抹除！On Your Mark！',
+      henshin: 'Invoke Knight System！抹除！',
+      ability: '抹除！',
+      finisher: 'Erase Fatal！',
+      superFinisher: 'Erase Over Fatal！',
     },
-    audio: makeAudio('erase', 'nox_standby.mp3'),
+    audio: {
+      ...makeAudio('erase', 'knight_invoker_standby.mp3'),
+      insertSfx: CORE_MECHANICAL_SOUNDS.capsemInsert,
+      leverCallSfx: 'erase_name.mp3',
+      henshinStandbyLoop: 'knight_transform_loop.mp3',
+      abilitySfx: 'erase_skill.mp3',
+      abilityFallbackSfx: 'erase_name.mp3',
+      finisherStandbyLoop: 'knight_charge_loop.mp3',
+      superFinisherStandbyLoop: 'knight_charge_loop.mp3',
+    },
   },
   {
     id: 'void',
@@ -544,6 +740,7 @@ export const CAPSEMS: CapsemItem[] = [
     accentColor: '#c0cee0',
     strapGlowColor: '#56647c',
     pixelAnim: 'dark',
+    modelType: 'knight_invoker',
     callouts: {
       lever: '特工！虚空！',
       henshin: '数据丢失…… 虚空！',
@@ -551,7 +748,7 @@ export const CAPSEMS: CapsemItem[] = [
       finisher: '特工 粉碎！',
       superFinisher: '特工 超粉碎！',
     },
-    audio: makeAudio('void', 'nox_standby.mp3'),
+    audio: makeAudio('void', 'knight_invoker_standby.mp3'),
   },
   {
     id: 'shadow',
@@ -570,14 +767,14 @@ export const CAPSEMS: CapsemItem[] = [
     accentColor: '#d49eff',
     strapGlowColor: '#8424ff',
     pixelAnim: 'dark',
+    modelType: 'nox',
     callouts: {
-      lever: '暗影！诺克斯！',
-      henshin: '晚安！假面骑士诺克斯！暗影！',
-      ability: '暗影·幻影！',
-      finisher: '暗影 弹射！',
-      superFinisher: '梦魇 解放！',
+      lever: '暗影 · 变身待机',
+      henshin: 'Rider！NOX！暗影！',
+      ability: '暗影！',
+      finisher: 'Shadow Retention！',
     },
-    audio: makeAudio('shadow', 'nox_standby.mp3'),
+    audio: makeNoxAudio('shadow'),
   },
   {
     id: 'gun',
@@ -596,14 +793,14 @@ export const CAPSEMS: CapsemItem[] = [
     accentColor: '#ff96d2',
     strapGlowColor: '#f02090',
     pixelAnim: 'gun',
+    modelType: 'nox',
     callouts: {
-      lever: '枪械！锁定！',
-      henshin: '晚安！诺克斯！枪械！',
-      ability: '枪械·疾速连射！',
-      finisher: '枪械 弹射！',
-      superFinisher: '梦魇 超终结！',
+      lever: '枪械 · 变身待机',
+      henshin: 'Rider！NOX！枪械！',
+      ability: '枪械！',
+      finisher: 'Gun Retention！',
     },
-    audio: makeAudio('gun', 'nox_standby.mp3'),
+    audio: makeNoxAudio('gun'),
   },
   {
     id: 'wolf',
@@ -622,14 +819,14 @@ export const CAPSEMS: CapsemItem[] = [
     accentColor: '#fff28c',
     strapGlowColor: '#f5c010',
     pixelAnim: 'wolf',
+    modelType: 'nox',
     callouts: {
-      lever: '狂狼！咆哮！',
-      henshin: '晚安！诺克斯！狂狼！',
-      ability: '狂狼·利牙！',
-      finisher: '狂狼 弹射！',
-      superFinisher: '梦魇 超终结！',
+      lever: '狂狼 · 变身待机',
+      henshin: 'Rider！NOX！狂狼！',
+      ability: '狂狼！',
+      finisher: 'Wolf Retention！',
     },
-    audio: makeAudio('wolf', 'nox_standby.mp3'),
+    audio: makeNoxAudio('wolf'),
   },
   {
     id: 'midnight_shadow',
@@ -648,14 +845,14 @@ export const CAPSEMS: CapsemItem[] = [
     accentColor: '#4874ff',
     strapGlowColor: '#ff6418',
     pixelAnim: 'dark',
+    modelType: 'nox',
     callouts: {
-      lever: '午夜暗影！',
-      henshin: '晚安！骑士！诺克斯 午夜暗影！',
-      ability: '午夜·蚀月！',
-      finisher: '午夜 新星烈焰！',
-      superFinisher: '午夜 新星烈焰（满充能）！',
+      lever: '午夜暗影 · 变身待机',
+      henshin: 'Rider！NOX！午夜暗影！',
+      ability: '午夜暗影！',
+      finisher: 'Midnight Nova Blaze！',
     },
-    audio: makeAudio('midnight_shadow', 'nox_standby.mp3'),
+    audio: makeNoxAudio('midnight_shadow'),
   },
   {
     id: 'punish',
@@ -674,6 +871,7 @@ export const CAPSEMS: CapsemItem[] = [
     accentColor: '#ff9cf0',
     strapGlowColor: '#d828b4',
     pixelAnim: 'dragon',
+    modelType: 'breakam_dawn',
     callouts: {
       lever: '惩戒！直面你的罪孽！',
       henshin: '曙光！曙光！曙光！梦魇骑士！惩戒！',
@@ -700,14 +898,15 @@ export const CAPSEMS: CapsemItem[] = [
     accentColor: '#dfb0ff',
     strapGlowColor: '#8e38f0',
     pixelAnim: 'dark',
+    modelType: 'lord_invoker',
     callouts: {
       lever: '极外！领主 3 号！',
       henshin: '领主唤临器！领主 3 号！极外！',
       ability: '极外·原力！',
-      finisher: '极外 碎裂！',
-      superFinisher: '极外 超碎裂！',
+      finisher: 'Extra · Execution！',
+      superFinisher: 'Verdict · Extra · Execution！',
     },
-    audio: makeAudio('extra', 'nox_standby.mp3'),
+    audio: makeAudio('extra', 'lord_invoker_standby.mp3'),
   },
   {
     id: 'shock',
@@ -726,14 +925,15 @@ export const CAPSEMS: CapsemItem[] = [
     accentColor: '#ffe040',
     strapGlowColor: '#ff6420',
     pixelAnim: 'plasma',
+    modelType: 'lord_invoker',
     callouts: {
       lever: '震骇！领主 5 号！',
       henshin: '领主唤临器！领主 5 号！震骇！',
       ability: '震骇·脉冲！',
-      finisher: '震骇 碎裂！',
-      superFinisher: '震骇 超碎裂！',
+      finisher: 'Shock · Execution！',
+      superFinisher: 'Verdict · Shock · Execution！',
     },
-    audio: makeAudio('shock', 'nox_standby.mp3'),
+    audio: makeAudio('shock', 'lord_invoker_standby.mp3'),
   },
   {
     id: 'panic',
@@ -752,14 +952,15 @@ export const CAPSEMS: CapsemItem[] = [
     accentColor: '#ff4858',
     strapGlowColor: '#ff2840',
     pixelAnim: 'wonder',
+    modelType: 'lord_invoker',
     callouts: {
       lever: '恐慌！领主 6 号！',
       henshin: '领主唤临器！领主 6 号！恐慌！',
       ability: '恐慌·噪波！',
-      finisher: '恐慌 碎裂！',
-      superFinisher: '恐慌 超碎裂！',
+      finisher: 'Panic · Execution！',
+      superFinisher: 'Verdict · Panic · Execution！',
     },
-    audio: makeAudio('panic', 'nox_standby.mp3'),
+    audio: makeAudio('panic', 'lord_invoker_standby.mp3'),
   },
   {
     id: 'darkness',
@@ -785,8 +986,204 @@ export const CAPSEMS: CapsemItem[] = [
       finisher: '黑暗终结！',
       superFinisher: '黑暗 超终结！',
     },
-    audio: makeAudio('darkness', 'nox_standby.mp3'),
+    audio: makeAudio('darkness', 'impact_standby.mp3'),
   },
+  {
+    id: 'clear',
+    code: 'DK-12',
+    nameJa: 'クリアカプセム',
+    nameZh: '领主三 · 透明胶囊',
+    nameEn: 'Clear Capsem',
+    formNameJa: 'ロードスリー クリア',
+    formNameZh: '领主 3 号 · 透明',
+    formNameEn: 'Load Three Clear',
+    category: 'rival',
+    categoryLabelZh: '领主系 · Load',
+    descriptionZh: '冰晶透明银白涂装的领主 3 号派生胶囊，搭载领主唤临器专属 Clear 变身、能力与处刑必杀音效。',
+    shellColor: '#c8d8e8',
+    ledColor: '#9cecff',
+    accentColor: '#ffffff',
+    strapGlowColor: '#7ce0ff',
+    pixelAnim: 'projection',
+    modelType: 'lord_invoker',
+    callouts: {
+      lever: 'Clear！On Your Mark！',
+      henshin: 'Enforce！Lord System！Clear！',
+      ability: 'Clear！透明隐匿！',
+      finisher: 'Clear · Execution！',
+      superFinisher: 'Verdict · Clear · Execution！',
+    },
+    audio: makeAudio('clear', 'lord_invoker_standby.mp3'),
+  },
+  {
+    id: 'lord_booster',
+    code: 'DK-13',
+    nameJa: 'ロードブースターカプセム',
+    nameZh: '领主三 · 领主增幅器胶囊',
+    nameEn: 'Lord Booster Capsem',
+    formNameJa: 'ロードスリー ブースター',
+    formNameZh: '领主 3 号 · 增幅强化',
+    formNameEn: 'Load Three Booster',
+    category: 'rival',
+    categoryLabelZh: '领主强化 · Load',
+    descriptionZh: '深海钴蓝配炫金星闪涂装的领主 3 号增幅器强化胶囊，解放领主系统超频出力与高能处刑必杀。',
+    shellColor: '#1d489c',
+    ledColor: '#48d4ff',
+    accentColor: '#ffe052',
+    strapGlowColor: '#36b8ff',
+    pixelAnim: 'booster',
+    modelType: 'lord_invoker',
+    callouts: {
+      lever: 'Booster！On Your Mark！',
+      henshin: 'Enforce！Lord System！Booster！',
+      ability: 'Booster！领主超频！',
+      finisher: 'Booster · Execution！',
+      superFinisher: 'Verdict · Booster · Execution！',
+    },
+    audio: makeAudio('lord_booster', 'lord_invoker_standby.mp3'),
+  },
+  {
+    id: 'chaos',
+    code: 'DK-14',
+    nameJa: 'カオスカプセム',
+    nameZh: '混沌胶囊',
+    nameEn: 'Chaos Capsem',
+    formNameJa: 'カオス（ナイトメア召喚）',
+    formNameZh: '混沌 · 梦魇召唤',
+    formNameEn: 'Chaos Nightmare Summon',
+    category: 'rival',
+    categoryLabelZh: '梦魇系 · Nightmare',
+    descriptionZh: '深绯红与暗紫漩涡交织的混沌胶囊，触发尖锐梦魇警报待机与官方混沌梦魇召唤音效。',
+    shellColor: '#5c0e2e',
+    ledColor: '#ff2868',
+    accentColor: '#c84cff',
+    strapGlowColor: '#e81858',
+    pixelAnim: 'dark',
+    callouts: {
+      lever: 'Chaos！梦魇警报！',
+      henshin: 'Chaos！梦魇降临召唤！',
+      ability: 'Chaos！混沌爆发！',
+      finisher: 'Chaos！梦魇崩坏！',
+    },
+    audio: {
+      insertSfx: 'chaos_insert.mp3',
+      standbyLoop: 'chaos_standby.mp3',
+      leverCallSfx: 'chaos_lever_call.mp3',
+      henshinStandbyLoop: 'chaos_mezamero_loop.mp3',
+      henshinJingle: 'chaos_henshin.mp3',
+      abilitySfx: 'chaos_ability.mp3',
+      finisherStandbyLoop: 'chaos_standby.mp3',
+      finisherSfx: 'chaos_ability.mp3',
+    },
+  },
+  {
+    id: 'dawn_legend',
+    code: 'DK-15',
+    nameJa: 'ドォーン レジェンドライダーカプセム',
+    nameZh: '噬梦黎明 · 传说骑士胶囊',
+    nameEn: 'Dawn Legend Rider Capsem',
+    formNameJa: '仮面ライダードォーン レジェンダリー（ブレイド）',
+    formNameZh: '曙光 · 传说骑士联动',
+    formNameEn: 'Kamen Rider Dawn (Legendary Blade)',
+    category: 'rival',
+    categoryLabelZh: '曙光联动 · Dawn',
+    descriptionZh: '假面骑士曙光（噬梦黎明）装填传说骑士胶囊触发的专属联动形态！搭载 Dawn 专属传说待机、变身、能力与双重必杀原声。',
+    shellColor: '#363c8c',
+    ledColor: '#68b8ff',
+    accentColor: '#ff70d4',
+    strapGlowColor: '#5898ff',
+    pixelAnim: 'dragon',
+    modelType: 'breakam_dawn',
+    callouts: {
+      lever: 'Blade！黎明传说待机！',
+      henshin: 'Dawn！Dawn！Dawn！Legendary Rider！Blade！',
+      ability: 'Blade！黎明传说技！',
+      finisher: 'Blade！Shoot The End！',
+      superFinisher: 'Blade！Double Edge！Get Lost！',
+    },
+    audio: {
+      insertSfx: 'punish_insert.mp3',
+      standbyLoop: 'dawn_legend_standby.mp3',
+      leverCallSfx: 'dawn_legend_lever_call.mp3',
+      henshinStandbyLoop: 'dawn_legend_mezamero_loop.mp3',
+      henshinJingle: 'dawn_legend_henshin.mp3',
+      abilitySfx: 'dawn_legend_ability.mp3',
+      finisherStandbyLoop: 'dawn_legend_charge_loop.mp3',
+      superFinisherStandbyLoop: 'dawn_legend_charge_loop.mp3',
+      finisherSfx: 'dawn_legend_banish.mp3',
+      superFinisherSfx: 'dawn_legend_over_banish.mp3',
+    },
+  },
+
+  // ===================== LEGEND RIDERS (传说骑士系 · 28 枚) =====================
+  ...(
+    [
+      ['ichigo', 'LR-01', '仮面ライダー1号', '假面骑士 1 号', 'Ichigo', '#187c4a', '#26e888', '#ff3448', 'Go Go Let\'s Go!'],
+      ['kuuga', 'LR-02', '仮面ライダークウガ', '假面骑士空我', 'Kuuga', '#c81c28', '#ff3040', '#ffd040', '看着吧！我的变身！'],
+      ['agito', 'LR-03', '仮面ライダーアギト', '假面骑士亚极陀', 'Agito', '#d49a18', '#ffd038', '#ff4040', '觉醒吧，那份灵魂！'],
+      ['ryuki', 'LR-04', '仮面ライダー龍騎', '假面骑士龙骑', 'Ryuki', '#c82028', '#ff3840', '#dce6f5', '不战斗就无法生存！'],
+      ['faiz', 'LR-05', '仮面ライダーファイズ', '假面骑士 555', 'Faiz', '#242834', '#ff2438', '#ffe45c', 'Open Your Eyes!'],
+      ['blade', 'LR-06', '仮面ライダーブレイド', '假面骑士剑', 'Blade', '#2048b8', '#4498ff', '#ffe266', '抓住命运的王牌吧！'],
+      ['hibiki', 'LR-07', '仮面ライダー響鬼', '假面骑士响鬼', 'Hibiki', '#542488', '#a04cff', '#ff4048', '我可是有在锻炼的！'],
+      ['kabuto', 'LR-08', '仮面ライダーカブト', '假面骑士甲斗', 'Kabuto', '#cc1e2c', '#ff3848', '#48d0ff', '行天之道，总司一切！'],
+      ['deno', 'LR-09', '仮面ライダー電王', '假面骑士电王', 'Den-O', '#d41c2c', '#ff3848', '#ffd84c', '老子，参上！'],
+      ['kiva', 'LR-10', '仮面ライダーキバ', '假面骑士月骑', 'Kiva', '#a81832', '#ff2e58', '#ffd438', '解放命运的锁链！'],
+      ['decade', 'LR-11', '仮面ライダーディケイド', '假面骑士帝骑', 'Decade', '#c81e78', '#ff3ca8', '#38e868', '只是个路过的假面骑士！'],
+      ['w', 'LR-12', '仮面ライダーW', '假面骑士 W', 'W (Double)', '#1e9a48', '#42f078', '#a84cff', '来，细数你的罪恶吧！'],
+      ['ooo', 'LR-13', '仮面ライダーオーズ', '假面骑士 OOO', 'OOO', '#c82228', '#ffd424', '#24e068', 'Good Morning! OOO!'],
+      ['fourze', 'LR-14', '仮面ライダーフォーゼ', '假面骑士 Fourze', 'Fourze', '#d8e4f0', '#58c4ff', '#ff7820', '宇宙，来了！！'],
+      ['wizard', 'LR-15', '仮面ライダーウィザード', '假面骑士 Wizard', 'Wizard', '#b81828', '#ff2c44', '#e8f0ff', '来吧，Showtime 开始了！'],
+      ['gaim', 'LR-16', '仮面ライダー鎧武', '假面骑士铠武', 'Gaim', '#d86810', '#ff9424', '#3884ff', '战国时代！'],
+      ['drive', 'LR-17', '仮面ライダードライブ', '假面骑士 Drive', 'Drive', '#d41c28', '#ff3444', '#f0f6ff', '陪我跑一圈吧！'],
+      ['ghost', 'LR-18', '仮面ライダーゴースト', '假面骑士 Ghost', 'Ghost', '#e06010', '#ff8c28', '#ffe478', '燃烧生命吧！'],
+      ['exaid', 'LR-19', '仮面ライダーエグゼイド', '假面骑士 Ex-Aid', 'Ex-Aid', '#d42088', '#ff44b4', '#98ff28', '一命通关给你看！'],
+      ['build', 'LR-20', '仮面ライダービルド', '假面骑士 Build', 'Build', '#c82238', '#ff3858', '#28a8ff', '胜利的法则已经决定！'],
+      ['zio', 'LR-21', '仮面ライダージオウ', '假面骑士时王', 'Zi-O', '#222634', '#ff3898', '#dce8ff', '成为至仁至善的魔王！'],
+      ['zeroone', 'LR-22', '仮面ライダーゼロワン', '假面骑士零一', 'Zero-One', '#94c810', '#ccff24', '#28303c', '能阻止你的人只有一个，那就是我！'],
+      ['saber', 'LR-23', '仮面ライダーセイバー', '假面骑士圣刃', 'Saber', '#cc1e28', '#ff3842', '#ffd84c', '故事的结局由我来决定！'],
+      ['revice', 'LR-24', '仮面ライダーリバイス', '假面骑士利维斯', 'Revice', '#d84098', '#ff64c4', '#38e8ff', '沸腾起来了！'],
+      ['geats', 'LR-25', '仮面ライダーギーツ', '假面骑士极狐', 'Geats', '#e4ecf5', '#ff4428', '#ffffff', 'Get Ready! Ready? Fight!'],
+      ['gotchard', 'LR-26', '仮面ライダーガッチャード', '假面骑士歌查德', 'Gotchard', '#18a8d8', '#3ce0ff', '#ff8828', '抓住最棒的 Gotcha！'],
+      ['legend', 'LR-27', '仮面ライダーレジェンド', '假面骑士雷杰多', 'Legend', '#d4a210', '#ffe038', '#ff44aa', 'Gorgeous!!'],
+      ['gavv', 'LR-28', '仮面ライダーガヴ', '假面骑士加布', 'Gavv', '#7228c8', '#b054ff', '#48e8ff', 'Juicy!!'],
+    ] as const
+  ).map(([rid, code, nameJa, nameZh, nameEn, shellColor, ledColor, accentColor, quote]): CapsemItem => ({
+    id: `legend_${rid}`,
+    code,
+    nameJa: `${nameJa}カプセム`,
+    nameZh: `${nameZh}胶囊`,
+    nameEn: `${nameEn} Capsem`,
+    formNameJa: `レジェンドライダー（${nameJa}）`,
+    formNameZh: `传说骑士 · ${nameZh}`,
+    formNameEn: `Legend Rider ${nameEn}`,
+    category: 'legend',
+    categoryLabelZh: '传说骑士 · Legend',
+    descriptionZh: `封存历代前辈「${nameZh}」梦想之力的官方 DX 传说骑士胶囊！触发专属唱名与经典致敬变身原声。`,
+    shellColor,
+    ledColor,
+    accentColor,
+    strapGlowColor: ledColor,
+    pixelAnim: 'impact',
+    callouts: {
+      lever: `${nameZh}！觉醒吧！觉醒吧！`,
+      henshin: `Good Morning！${nameEn}！${quote}`,
+      ability: `${nameZh}！`,
+      finisher: `${nameEn} · Banish！`,
+      superFinisher: `${nameEn} · Over Banish！`,
+    },
+    audio: {
+      insertSfx: CORE_MECHANICAL_SOUNDS.capsemInsert,
+      standbyLoop: 'impact_standby.mp3',
+      leverCallSfx: `legend_${rid}_lever_call.mp3`,
+      henshinStandbyLoop: 'legend_mezamero_loop.mp3',
+      henshinJingle: `legend_${rid}_henshin.mp3`,
+      abilitySfx: `legend_${rid}_name.mp3`,
+      finisherStandbyLoop: 'zeztz_charge_loop.mp3',
+      superFinisherStandbyLoop: 'zeztz_over_loop.mp3',
+      finisherSfx: `legend_${rid}_banish.mp3`,
+      superFinisherSfx: `legend_${rid}_over_banish.mp3`,
+    },
+  })),
 ];
 
 export const ACTOR_QUOTES: ActorQuote[] = [
@@ -826,11 +1223,18 @@ export const BGM_TRACKS: BgmTrack[] = [
     isDefault: true,
   },
   {
-    id: 'bgm_battle',
-    titleJa: 'ZEZTZ // ORDERM & PLASMA MIX',
-    titleZh: '待机纯享 · 秩序 / 高燃配乐',
-    subtitle: '高音质战斗氛围配乐',
-    audioFile: 'bgm_zeztz_battle.mp3',
+    id: 'bgm_playback',
+    titleJa: 'PLAY BACK (TV Size / OP2)',
+    titleZh: '第 2 章主题曲 · PLAY BACK',
+    subtitle: 'YUTA / Hi-yunk (BACK-ON) · 第 25 话新章 OP',
+    audioFile: 'bgm_playback.mp3',
+  },
+  {
+    id: 'bgm_dream_maze',
+    titleJa: 'Dream Maze (NEM Ver.)',
+    titleZh: '梦魇迷宫 · 女声哼唱压迫曲',
+    subtitle: '坂部刚 · 剧中女声哼唱原声 OST',
+    audioFile: 'bgm_dream_maze.mp3',
   },
 ];
 
@@ -852,8 +1256,8 @@ export const COMBO_SCRIPTS: ComboScript[] = [
   },
   {
     id: 'combo_plasma_booster',
-    titleZh: '闪电等离子 → 增压超频演武',
-    subtitleZh: '莫无敌特工台词 → 等离子变身 → 切换增压胶囊 → 4连超必杀',
+    titleZh: '闪电等离子 → Booster 超频演武',
+    subtitleZh: '莫无敌特工台词 → 等离子变身 → 切换 Booster 胶囊 → 4连超必杀',
     accentColor: '#ffe024',
     capsemId: 'plasma',
     steps: [
@@ -877,11 +1281,9 @@ export const COMBO_SCRIPTS: ComboScript[] = [
     steps: [
       { delayMs: 0, action: 'quote', targetId: 'quote_code' },
       { delayMs: 0, action: 'insert', targetId: 'catastrom' },
-      { delayMs: 1100, action: 'lever', pressCount: 1 },
-      { delayMs: 2500, action: 'spin' },
+      { delayMs: 2500, action: 'top' },
       { delayMs: 6400, action: 'insert', targetId: 'orderm' },
-      { delayMs: 7500, action: 'lever', pressCount: 1 },
-      { delayMs: 8900, action: 'spin' },
+      { delayMs: 8900, action: 'top' },
       { delayMs: 12800, action: 'insert', targetId: 'exdream' },
       { delayMs: 13900, action: 'lever', pressCount: 1 },
       { delayMs: 15400, action: 'spin' },
@@ -932,6 +1334,7 @@ export function getAllExpectedSoundSlots(): SoundSlotDescriptor[] {
   push(CORE_MECHANICAL_SOUNDS.leverPop, 'mechanical', '触发杆弹出机械声', true);
   push(CORE_MECHANICAL_SOUNDS.leverPress, 'mechanical', '触发杆按压机械声', true);
   push(CORE_MECHANICAL_SOUNDS.capsemSpin, 'mechanical', '胶囊棘轮旋转声', true);
+  push('zeztz_swipe.mp3', 'mechanical', '泽兹 · 胶囊滑动音', true);
   push(CORE_MECHANICAL_SOUNDS.capsemRelease, 'mechanical', '退弹解锁机械声', true);
   push(CORE_MECHANICAL_SOUNDS.finisherCharge, 'mechanical', '必杀蓄能音 (3连击)', true);
   push(CORE_MECHANICAL_SOUNDS.overdriveCharge, 'mechanical', '超必杀蓄能音 (4连击)', true);
@@ -940,6 +1343,9 @@ export function getAllExpectedSoundSlots(): SoundSlotDescriptor[] {
   push('over_finisher_standby_loop.mp3', 'mechanical', '超必杀待机循环音', true);
 
   for (const c of CAPSEMS) {
+    if (c.audio.superFinisherSfx || c.modelType === 'dualmare') {
+      getChargeFiles(c.id).forEach((file, i) => push(file, 'mechanical', `${c.nameZh} · 第 ${i + 1} 次蓄力`, true));
+    }
     const req = c.id === 'impact' || c.id === 'plasma' || c.id === 'exdream';
     push(
       c.audio.insertSfx,
@@ -947,13 +1353,20 @@ export function getAllExpectedSoundSlots(): SoundSlotDescriptor[] {
       c.id === 'exdream' ? `${c.nameZh} · 能力回溯切换音` : `${c.nameZh} · 装填唱名`,
       req
     );
-    push(c.audio.leverCallSfx, 'capsem', `${c.nameZh} · 压杆唱名`, req);
+    if (c.audio.insertFollowupSfx) push(c.audio.insertFollowupSfx, 'capsem', `${c.nameZh} · 连接音`, req);
+    if (c.audio.leverCallSfx) push(c.audio.leverCallSfx, 'capsem', `${c.nameZh} · 压杆唱名`, req);
     push(c.audio.standbyLoop, 'capsem', `${c.nameZh} · 待机循环`, req);
     push(c.audio.henshinStandbyLoop, 'capsem', `${c.nameZh} · 变身待机循环`, req);
+    push(c.audio.finisherStandbyLoop, 'capsem', `${c.nameZh} · 必杀待机循环`, req);
+    if (c.audio.superFinisherStandbyLoop) push(c.audio.superFinisherStandbyLoop, 'capsem', `${c.nameZh} · 超必杀待机循环`, req);
     push(c.audio.henshinJingle, 'capsem', `${c.nameZh} · 变身音效`, req);
     push(c.audio.abilitySfx, 'capsem', `${c.nameZh} · 能力技音效`, false);
+    if (c.audio.abilityFallbackSfx) push(c.audio.abilityFallbackSfx, 'capsem', `${c.nameZh} · 备用唱名`, false);
+    if (c.audio.finisherFallbackSfx) push(c.audio.finisherFallbackSfx, 'capsem', '领主 · Execution', true);
+    if (c.audio.superFinisherFallbackIntro) push(c.audio.superFinisherFallbackIntro, 'capsem', '领主 · Verdict', true);
+    if (c.audio.superFinisherFallbackSfx) push(c.audio.superFinisherFallbackSfx, 'capsem', '领主 · 超必杀 Execution', true);
     push(c.audio.finisherSfx, 'capsem', `${c.nameZh} · 必杀音效`, req);
-    push(c.audio.superFinisherSfx, 'capsem', `${c.nameZh} · 超必杀音效`, req);
+    if (c.audio.superFinisherSfx) push(c.audio.superFinisherSfx, 'capsem', `${c.nameZh} · 超必杀音效`, req);
   }
 
   for (const q of ACTOR_QUOTES) {

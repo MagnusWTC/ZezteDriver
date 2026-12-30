@@ -49,6 +49,7 @@ export function resolveRiderVfxArchetype(capsem: CapsemItem): RiderVfxArchetype 
       return 'zeztz_catastrom';
     case 'orderm':
       return 'zeztz_orderm';
+    case 'agent':
     case 'exdream':
       return 'zeztz_exdream';
     case 'gun':

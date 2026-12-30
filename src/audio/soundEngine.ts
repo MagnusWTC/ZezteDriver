@@ -1,20 +1,40 @@
-import { ACTOR_QUOTES, BGM_TRACKS, CAPSEMS, CORE_MECHANICAL_SOUNDS, getAllExpectedSoundSlots } from '../data/capsems';
+import { ACTOR_QUOTES, BGM_TRACKS, CAPSEMS, CORE_MECHANICAL_SOUNDS, getAllExpectedSoundSlots, getChargeFiles } from '../data/capsems';
 import type { AudioEnergy, CapsemItem, SoundManifestFile } from '../types/driver';
 
 const USE_COMPRESSED_MP3 = import.meta.env.VITE_BILIBILI_TOY === 'true';
 const FETCH_TIMEOUT_MS = 12000;
 /**
  * Tier-2 decoded PCM LRU cap: keeps memory well under iOS Safari's WebAudio ceiling
- * even if the user tries all 28 Capsems (200+ clips). Tier-1 compressed ArrayBuffers
+ * even if the user tries all 29 Capsems (200+ clips). Tier-1 compressed ArrayBuffers
  * stay cached so re-decoding an evicted clip takes <10ms with zero network I/O.
  */
 const MAX_DECODED_PCM_BUFFERS = 48;
 const PINNED_PCM_FILES = new Set<string>([
   ...Object.values(CORE_MECHANICAL_SOUNDS),
+  ...getChargeFiles('impact'),
   'insert_standby_loop.mp3',
   'finisher_standby_loop.mp3',
   'over_finisher_standby_loop.mp3',
 ]);
+
+// Original Gold takes contain the end of the preceding standby/charge.
+// Match the uncut duration so a replacement recording is not trimmed twice.
+const GOLD_CUES: Record<string, { duration: number; start: number }> = {
+  'zeztz_gold_henshin.mp3': { duration: 27.82, start: 4.495 },
+  'zeztz_gold_banish.mp3': { duration: 12, start: 2.284 },
+  'zeztz_gold_over_banish.mp3': { duration: 14.5, start: 2.716 },
+};
+
+function cueRecording(ctx: AudioContext, file: string, source: AudioBuffer): AudioBuffer {
+  const cue = GOLD_CUES[file];
+  if (!cue || Math.abs(source.duration - cue.duration) > 0.06) return source;
+  const offset = Math.round(cue.start * source.sampleRate);
+  const result = ctx.createBuffer(source.numberOfChannels, source.length - offset, source.sampleRate);
+  for (let ch = 0; ch < source.numberOfChannels; ch++) {
+    result.getChannelData(ch).set(source.getChannelData(ch).subarray(offset));
+  }
+  return result;
+}
 
 export interface SequenceClip {
   file: string;
@@ -34,7 +54,7 @@ export interface AudioPreloadProgress {
 /**
  * Dual-Tier Web Audio Engine for DX Zeztz Driver.
  *
- * Strictly adheres to the 100% authentic TV/DX audio policy:
+ * Plays local recordings only:
  * - Zero window.speechSynthesis (TTS)
  * - Zero fake oscillator/synth chimes
  * - Tier 1: rawBufferCache (compressed ArrayBuffer fetched without user gesture)
@@ -57,11 +77,13 @@ class ZeztzSoundEngine {
   // Tier 2: decoded PCM AudioBuffers + active RMS loudness cache (matches mech_capsem_spin!)
   private bufferCache = new Map<string, AudioBuffer>();
   private bufferRmsCache = new Map<string, number>();
-  private referenceSfxRms = 0.26;
+  private bufferPeakCache = new Map<string, number>();
+  private referenceSfxRms = 0.17;
   private loadingCache = new Map<string, Promise<AudioBuffer | null>>();
 
   // Available files discovered via public/sounds/manifest.json (prevents 404 console spam)
   private availableFiles = new Set<string>();
+  private hashedFiles = new Map<string, string>();
   private manifestLoaded = false;
 
   // Active playback tracking & monotonic cancellation tokens
@@ -70,20 +92,29 @@ class ZeztzSoundEngine {
   private bgmToken = 0;
   private activeSfxNodes = new Set<AudioBufferSourceNode>();
   private standbyNode: AudioBufferSourceNode | null = null;
+  private standbyPending = false;
   private bgmNode: AudioBufferSourceNode | null = null;
   private activeBgmId: string | null = null;
+  private startupBgmId: string | null = null;
   private duckRestoreTimer: number | null = null;
-  private sequenceTimers: number[] = [];
+  private bgmDuckFactor = 1.0;
+  private gains = new WeakMap<AudioBufferSourceNode, GainNode>();
+  private chargeQueue = Promise.resolve();
+  private chargeSource: AudioBufferSourceNode | null = null;
+  private nextPressTime = 0;
+  private standbyToken = 0;
   private activeSequenceDonePromise: Promise<void> = Promise.resolve();
   private activeSequenceResolve: (() => void) | null = null;
 
   private muted = false;
   private masterVolume = 0.92;
-  private bgmVolume = 0.56;
+  private bgmVolume = 0.46;
 
   private getBaseSoundUrl(filename: string): string {
-    const resolved = USE_COMPRESSED_MP3 ? filename.replace(/\.wav$/i, '.mp3') : filename;
-    return `${import.meta.env.BASE_URL}sounds/${resolved}`;
+    const mp3 = filename.replace(/\.wav$/i, '.mp3');
+    const resolved = USE_COMPRESSED_MP3 && this.availableFiles.has(mp3) ? mp3 : filename;
+    const physical = this.hashedFiles.get(resolved) ?? resolved;
+    return `${import.meta.env.BASE_URL}sounds/${physical}`;
   }
 
   private resolveInstalledFilename(requested: string): string | null {
@@ -125,7 +156,7 @@ class ZeztzSoundEngine {
     this.bgmGain = this.ctx.createGain();
     this.analyser = this.ctx.createAnalyser();
 
-    // Brickwall transparent limiter so RMS-matched SFX match capsem_spin loudness with zero clipping!
+    // Secondary protection when voices overlap; individual clips are peak-limited before mixing.
     this.sfxLimiter.threshold.value = -2.0;
     this.sfxLimiter.knee.value = 5.0;
     this.sfxLimiter.ratio.value = 14.0;
@@ -190,7 +221,7 @@ class ZeztzSoundEngine {
 
   /**
    * Computes active RMS loudness (ignoring silent padding below -42 dBFS) so every SFX
-   * automatically matches the perceived loudness of mech_capsem_spin.mp3.
+   * can be level-matched without amplifying silent sections.
    */
   private computeActiveRms(buffer: AudioBuffer): number {
     const chCount = buffer.numberOfChannels;
@@ -216,10 +247,11 @@ class ZeztzSoundEngine {
     if (!installed) return baseGain;
     const rms = this.bufferRmsCache.get(installed);
     if (!rms || rms <= 0.0005) return baseGain;
-    // Match the active RMS of mech_capsem_spin.mp3 (clamped safely; brickwall limiter prevents clipping)
+    // Leave headroom for codec overshoot and avoid driving hot recordings into the compressor.
     const ratio = this.referenceSfxRms / rms;
     const autoGain = Math.min(6.0, Math.max(0.48, ratio));
-    return baseGain * autoGain;
+    const peak = this.bufferPeakCache.get(installed) ?? 1;
+    return baseGain * Math.min(autoGain, 0.89 / Math.max(peak, 0.001));
   }
 
   private evictLruDecodedBuffers(): void {
@@ -261,11 +293,17 @@ class ZeztzSoundEngine {
       }
       try {
         // Clone ArrayBuffer so decodeAudioData never detaches Tier 1 cache
-        const decoded = await ctx.decodeAudioData(raw.slice(0));
+        const decoded = cueRecording(ctx, installed, await ctx.decodeAudioData(raw.slice(0)));
         this.bufferCache.set(installed, decoded);
         this.evictLruDecodedBuffers();
         const activeRms = this.computeActiveRms(decoded);
         this.bufferRmsCache.set(installed, activeRms);
+        let peak = 0;
+        for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
+          const data = decoded.getChannelData(ch);
+          for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i]));
+        }
+        this.bufferPeakCache.set(installed, peak);
         return decoded;
       } catch {
         return null;
@@ -284,13 +322,17 @@ class ZeztzSoundEngine {
   public async preloadCoreAssets(onProgress?: (progress: AudioPreloadProgress) => void): Promise<void> {
     if (!this.manifestLoaded) {
       try {
-        const res = await fetch(`${import.meta.env.BASE_URL}sounds/manifest.json`, { cache: 'no-cache' });
+        const manifestFile =
+          (window as unknown as { __SOUND_MANIFEST_FILE__?: string }).__SOUND_MANIFEST_FILE__ || 'manifest.json';
+        const res = await fetch(`${import.meta.env.BASE_URL}sounds/${manifestFile}`, { cache: 'no-cache' });
         if (res.ok) {
           const data = (await res.json()) as SoundManifestFile;
           this.availableFiles = new Set(data.availableFiles ?? []);
+          this.hashedFiles = new Map(Object.entries(data.hashedFiles ?? {}));
         }
       } catch {
         this.availableFiles = new Set();
+        this.hashedFiles = new Map();
       }
       this.manifestLoaded = true;
     }
@@ -298,23 +340,15 @@ class ZeztzSoundEngine {
     const coverage = this.getCoverageStats();
     const expectedCount = coverage.expected;
     const installedCount = coverage.installed;
-    const defaultBgm = BGM_TRACKS.find((t) => t.isDefault);
+    const startupBgm = this.getStartupBgmTrack();
     const impact = CAPSEMS[0];
 
     const coreCandidates = [
+      ...(startupBgm ? [startupBgm.audioFile] : []),
       ...Object.values(CORE_MECHANICAL_SOUNDS),
-      impact.audio.insertSfx,
-      impact.audio.standbyLoop,
-      impact.audio.leverCallSfx,
-      impact.audio.henshinStandbyLoop,
-      impact.audio.henshinJingle,
-      impact.audio.abilitySfx,
-      impact.audio.finisherStandbyLoop,
-      impact.audio.superFinisherStandbyLoop,
-      impact.audio.finisherSfx,
-      impact.audio.superFinisherSfx,
+      ...getChargeFiles(impact.id),
+      ...Object.values(impact.audio),
       ...ACTOR_QUOTES.map((q) => q.audioFile),
-      ...(defaultBgm ? [defaultBgm.audioFile] : []),
     ];
 
     const coreInstalled = coreCandidates.filter((f) => this.isSlotInstalled(f));
@@ -374,14 +408,23 @@ class ZeztzSoundEngine {
     }
 
     // Decode core mechanical clips immediately (<10ms each from Tier 1 cache)
-    const coreMech = Object.values(CORE_MECHANICAL_SOUNDS).filter((f) => this.isSlotInstalled(f));
+    const coreMech = [...Object.values(CORE_MECHANICAL_SOUNDS), ...getChargeFiles('impact')].filter((f) => this.isSlotInstalled(f));
     await Promise.all(coreMech.map((f) => this.getDecodedBuffer(f)));
+
+    // Pre-decode the randomly chosen startup BGM right away so playback starts instantaneously
+    const startupBgm = this.getStartupBgmTrack();
+    if (startupBgm && this.isSlotInstalled(startupBgm.audioFile)) {
+      void this.getDecodedBuffer(startupBgm.audioFile);
+    }
 
     // Play authentic boot-up chime if installed
     void this.playOneShot(CORE_MECHANICAL_SOUNDS.powerOn);
 
     // Background low-concurrency Tier-1 warmup for remaining installed files (no upfront decode!)
-    const remaining = [...this.availableFiles].filter((f) => !this.rawBufferCache.has(f));
+    // The local library also contains archived cuts. Only warm active mappings.
+    const remaining = getAllExpectedSoundSlots()
+      .map(({ file }) => this.resolveInstalledFilename(file))
+      .filter((f): f is string => !!f && !this.rawBufferCache.has(f));
     if (remaining.length > 0) {
       let idx = 0;
       const bgWorker = async () => {
@@ -395,11 +438,22 @@ class ZeztzSoundEngine {
   }
 
   /** Predictive prefetch when user hovers/selects a Capsem in the drawer. */
-  public prefetchCapsem(capsem: CapsemItem): void {
+  public prefetchCapsem(capsem: CapsemItem, selected = false): void {
     const files = Object.values(capsem.audio);
+    if (capsem.audio.abilityFallbackSfx) files.push(`${capsem.id}_effect.mp3`);
+    const dualmare = capsem.modelType === 'dualmare';
+    const presses = dualmare || capsem.audio.superFinisherSfx ? getChargeFiles(capsem.id) : [];
+    files.push(...presses);
     for (const file of files) {
-      if (this.isSlotInstalled(file)) {
-        void this.fetchRawAudio(file);
+      if (this.isSlotInstalled(file)) void this.fetchRawAudio(file);
+    }
+    // Only an actual insertion (not a hover) warms the next transition in PCM.
+    if (selected && this.ctx) {
+      const { leverCallSfx, henshinStandbyLoop, henshinJingle } = capsem.audio;
+      const next = [leverCallSfx, henshinStandbyLoop, henshinJingle];
+      if (dualmare) next.push(...presses, capsem.audio.finisherStandbyLoop);
+      for (const file of next) {
+        if (file) void this.getDecodedBuffer(file);
       }
     }
   }
@@ -419,45 +473,103 @@ class ZeztzSoundEngine {
     return this.activeBgmId;
   }
 
-  private duckBgm(durationSec: number): void {
-    if (!this.bgmGain || !this.ctx || !this.bgmNode) return;
-    const now = this.ctx.currentTime;
-    const duckedVol = this.bgmVolume * 0.3;
-    this.bgmGain.gain.cancelScheduledValues(now);
-    this.bgmGain.gain.setValueAtTime(this.bgmGain.gain.value, now);
-    this.bgmGain.gain.linearRampToValueAtTime(duckedVol, now + 0.15);
+  /**
+   * State-driven smart BGM ducking:
+   * - Standby loop active or pending -> duck deeply (0.06x) so melodic standby loops NEVER clash with BGM!
+   * - Foreground SFX / voice / henshin / finisher active -> duck strongly (0.12x) for crystal-clear audio!
+   * - All SFX & standby finished -> smoothly swell BGM back to full bgmVolume over 0.55s!
+   */
+  private getTargetBgmDuckFactor(): number {
+    if (this.standbyNode !== null || this.standbyPending) return 0.06;
+    if (this.activeSfxNodes.size > 0) return 0.12;
+    return 1.0;
+  }
 
+  private applyBgmGain(factor: number, rampSec: number): void {
+    this.bgmDuckFactor = factor;
+    if (!this.bgmGain || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const target = this.bgmVolume * factor;
+    if (this.bgmGain.gain.cancelAndHoldAtTime) {
+      this.bgmGain.gain.cancelAndHoldAtTime(now);
+    } else {
+      const current = this.bgmGain.gain.value;
+      this.bgmGain.gain.cancelScheduledValues(now);
+      this.bgmGain.gain.setValueAtTime(current, now);
+    }
+    this.bgmGain.gain.linearRampToValueAtTime(target, now + rampSec);
+  }
+
+  private syncBgmDuckState(immediateDuck = false): void {
     if (this.duckRestoreTimer !== null) {
       window.clearTimeout(this.duckRestoreTimer);
-    }
-    this.duckRestoreTimer = window.setTimeout(() => {
-      if (!this.bgmGain || !this.ctx) return;
-      const t = this.ctx.currentTime;
-      this.bgmGain.gain.cancelScheduledValues(t);
-      this.bgmGain.gain.setValueAtTime(this.bgmGain.gain.value, t);
-      this.bgmGain.gain.linearRampToValueAtTime(this.bgmVolume, t + 0.35);
       this.duckRestoreTimer = null;
-    }, Math.max(durationSec, 0.5) * 1000 + 220);
+    }
+
+    const desired = this.getTargetBgmDuckFactor();
+    if (desired < 1.0) {
+      // Duck immediately whenever SFX or a standby loop starts/continues
+      if (immediateDuck || desired < this.bgmDuckFactor) {
+        this.applyBgmGain(desired, 0.12);
+      }
+      return;
+    }
+
+    // Small grace delay (180ms) before swelling BGM back up so chained clips never pump up and down
+    this.duckRestoreTimer = window.setTimeout(() => {
+      this.duckRestoreTimer = null;
+      const recheck = this.getTargetBgmDuckFactor();
+      if (recheck < 1.0) {
+        this.applyBgmGain(recheck, 0.12);
+      } else {
+        this.applyBgmGain(1.0, 0.55);
+      }
+    }, 180);
+  }
+
+  private duckBgm(_durationSec?: number): void {
+    if (!this.bgmGain || !this.ctx) return;
+    const target = Math.min(this.getTargetBgmDuckFactor(), 0.12);
+    if (this.duckRestoreTimer !== null) {
+      window.clearTimeout(this.duckRestoreTimer);
+      this.duckRestoreTimer = null;
+    }
+    this.applyBgmGain(target, 0.12);
+  }
+
+  private fadeOut(src: AudioBufferSourceNode, at: number): void {
+    const gain = this.gains.get(src)?.gain;
+    if (!gain || !this.ctx) return;
+    if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(at);
+    else {
+      const level = gain.value;
+      gain.cancelScheduledValues(at);
+      gain.setValueAtTime(level, at);
+    }
+    gain.linearRampToValueAtTime(0, at + 0.012);
+    src.stop(at + 0.014);
   }
 
   public stopStandby(): void {
-    if (this.standbyNode) {
-      try {
-        this.standbyNode.stop();
-      } catch {
-        // already stopped
-      }
-      this.standbyNode.disconnect();
-      this.standbyNode = null;
-    }
+    this.standbyToken++;
+    this.standbyPending = false;
+    if (this.standbyNode && this.ctx) this.fadeOut(this.standbyNode, this.ctx.currentTime);
+    this.standbyNode = null;
+    this.syncBgmDuckState();
   }
 
   private resolveActiveSequence(): void {
-    if (this.activeSequenceResolve) {
-      const fn = this.activeSequenceResolve;
-      this.activeSequenceResolve = null;
-      fn();
-    }
+    this.activeSequenceResolve?.();
+    this.activeSequenceResolve = null;
+  }
+
+  private beginWait(): () => void {
+    this.resolveActiveSequence();
+    this.activeSequenceDonePromise = new Promise<void>(resolve => { this.activeSequenceResolve = resolve; });
+    const resolve = this.activeSequenceResolve;
+    return () => {
+      if (this.activeSequenceResolve === resolve) this.resolveActiveSequence();
+    };
   }
 
   public waitForActiveSequenceEnd(): Promise<void> {
@@ -471,70 +583,114 @@ class ZeztzSoundEngine {
 
   public stopAllSequences(): void {
     this.sequenceToken++;
-    for (const id of this.sequenceTimers) {
-      window.clearTimeout(id);
-    }
-    this.sequenceTimers = [];
-    for (const node of this.activeSfxNodes) {
-      try {
-        node.stop();
-      } catch {
-        // ignore
-      }
-      node.disconnect();
+    this.quoteToken++;
+    this.chargeQueue = Promise.resolve();
+    this.chargeSource = null;
+    this.nextPressTime = 0;
+    if (this.ctx) {
+      for (const node of this.activeSfxNodes) this.fadeOut(node, this.ctx.currentTime);
     }
     this.activeSfxNodes.clear();
     this.resolveActiveSequence();
+    this.syncBgmDuckState();
   }
 
-  public async playOneShot(file: string, gainVal = 1.0, duck = false): Promise<number> {
-    const buffer = await this.getDecodedBuffer(file);
-    if (!buffer || !this.ctx || !this.sfxGain) return 0;
-
-    if (this.ctx.state === 'suspended') {
-      await this.ctx.resume();
-    }
-
-    const src = this.ctx.createBufferSource();
+  private schedule(clip: SequenceClip, buffer: AudioBuffer, at: number,
+    fadeIn = 0.004, fadeOut = 0.009, loop = false, done?: () => void): AudioBufferSourceNode {
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    const g = ctx.createGain();
+    const level = this.getNormalizedSfxGain(clip.file, clip.gain ?? 1);
+    const end = at + buffer.duration;
     src.buffer = buffer;
-    const g = this.ctx.createGain();
-    g.gain.value = this.getNormalizedSfxGain(file, gainVal);
+    src.loop = loop;
     src.connect(g);
-    g.connect(this.sfxGain);
-
-    this.activeSfxNodes.add(src);
+    g.connect(this.sfxGain!);
+    this.gains.set(src, g);
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(level, at + Math.min(fadeIn, buffer.duration / 3));
+    if (!loop) {
+      g.gain.setValueAtTime(level, end - Math.min(fadeOut, buffer.duration / 3));
+      g.gain.linearRampToValueAtTime(0, end);
+      this.activeSfxNodes.add(src);
+    }
     src.onended = () => {
       this.activeSfxNodes.delete(src);
+      if (this.chargeSource === src) this.chargeSource = null;
+      if (this.standbyNode === src) this.standbyNode = null;
+      this.gains.delete(src);
       src.disconnect();
       g.disconnect();
+      done?.();
+      this.syncBgmDuckState();
     };
-    if (duck) {
-      this.duckBgm(buffer.duration);
-    }
-    src.start();
+    src.start(at);
+    return src;
+  }
+
+  public async playOneShot(file: string, gainVal = 1, duck = true): Promise<number> {
+    const token = this.sequenceToken;
+    const buffer = await this.getDecodedBuffer(file);
+    if (!buffer || !this.ctx || !this.sfxGain || token !== this.sequenceToken) return 0;
+    if (this.ctx.state === 'suspended') await this.ctx.resume();
+    if (token !== this.sequenceToken) return 0;
+    this.schedule({ file, gain: gainVal }, buffer, this.ctx.currentTime);
+    if (duck) this.syncBgmDuckState(true);
     return buffer.duration;
   }
 
-  public async startStandbyLoop(file: string, gainVal = 0.88): Promise<void> {
-    const myToken = this.sequenceToken;
-    this.stopStandby();
-    const buffer = await this.getDecodedBuffer(file);
-    if (!buffer || !this.ctx || !this.sfxGain || myToken !== this.sequenceToken) return;
-
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
-    src.loop = true;
-    const g = this.ctx.createGain();
-    g.gain.value = this.getNormalizedSfxGain(file, gainVal);
-    src.connect(g);
-    g.connect(this.sfxGain);
-    this.standbyNode = src;
-    src.start();
+  // Start decoding the loop alongside its intro. Slow downloads must never hold
+  // up a click, and a late decode must not revive a replaced standby.
+  private prepareLoop(file?: string): (at: number) => void {
+    if (!file) return () => {};
+    const token = this.sequenceToken;
+    const standby = this.standbyToken;
+    this.standbyPending = true;
+    this.syncBgmDuckState(true);
+    const pending = this.getDecodedBuffer(file);
+    return at => {
+      void pending.then(buffer => {
+        if (!this.ctx || !buffer || token !== this.sequenceToken || standby !== this.standbyToken) {
+          if (standby === this.standbyToken) {
+            this.standbyPending = false;
+            this.syncBgmDuckState();
+          }
+          return;
+        }
+        this.standbyPending = false;
+        this.standbyNode = this.schedule({ file, gain: 0.81 }, buffer,
+          Math.max(this.ctx.currentTime, at), 0.018, 0, true);
+        this.syncBgmDuckState(true);
+      });
+    };
   }
 
-  /**
-   * Seamless chained playback with MP3 padding overlap trimming and onEnded callback.
-   */
+  // Serialize scheduling, not playback: a fast tap interrupts only the previous
+  // strike. Keep the same running loop on taps two and three, even on cold cache.
+  public playCharge(step: number, file: string, loop?: string): void {
+    if (step === 1) this.stopAllSequences();
+    const token = this.sequenceToken;
+    const done = this.beginWait();
+    const changeLoop = step === 1 || step === 4;
+    if (changeLoop) this.stopStandby();
+    const scheduleLoop = this.prepareLoop(changeLoop ? loop : undefined);
+    const pending = this.getDecodedBuffer(file);
+    this.chargeQueue = this.chargeQueue.then(async () => {
+      const buffer = await pending;
+      if (token !== this.sequenceToken || !this.ctx) return done();
+      if (this.ctx.state === 'suspended') await this.ctx.resume();
+      if (token !== this.sequenceToken) return done();
+      const at = Math.max(this.ctx.currentTime + 0.008, this.nextPressTime);
+      if (this.chargeSource) this.fadeOut(this.chargeSource, at);
+      if (buffer) {
+        this.nextPressTime = at + 0.085;
+        this.chargeSource = this.schedule({ file }, buffer, at, 0.004, 0.012, false, done);
+        this.duckBgm(buffer.duration);
+      } else done();
+      scheduleLoop(at + Math.max(0, (buffer?.duration ?? 0) - 0.012));
+    }).catch(done);
+  }
+
   public async playSequence(
     clips: SequenceClip[],
     options?: {
@@ -547,103 +703,67 @@ class ZeztzSoundEngine {
     this.stopAllSequences();
     this.stopStandby();
     const token = this.sequenceToken;
-
-    this.activeSequenceDonePromise = new Promise<void>((resolve) => {
-      this.activeSequenceResolve = resolve;
-    });
-
-    const decodedList = await Promise.all(
-      clips.map(async (clip) => ({
-        clip,
-        buffer: await this.getDecodedBuffer(clip.file),
-      }))
-    );
-
-    if (token !== this.sequenceToken) return;
-
-    const valid = decodedList.filter(
-      (item): item is { clip: SequenceClip; buffer: AudioBuffer } => item.buffer !== null
-    );
-
-    if (valid.length === 0 || !this.ctx || !this.sfxGain) {
-      if (options?.loopAfter) {
-        void this.startStandbyLoop(options.loopAfter);
-      }
+    const done = this.beginWait();
+    const finish = () => {
+      if (token !== this.sequenceToken) return;
+      done();
       options?.onEnded?.();
-      this.resolveActiveSequence();
+    };
+    const scheduleLoop = this.prepareLoop(options?.loopAfter);
+    const decoded = await Promise.all(clips.map(async clip => ({ clip, buffer: await this.getDecodedBuffer(clip.file) })));
+    if (token !== this.sequenceToken) return;
+    const valid = decoded.filter((x): x is { clip: SequenceClip; buffer: AudioBuffer } => x.buffer !== null);
+    if (!this.ctx || !this.sfxGain) return finish();
+    if (this.ctx.state === 'suspended') {
+      try { await this.ctx.resume(); } catch { return finish(); }
+    }
+    if (token !== this.sequenceToken) return;
+    let at = this.ctx.currentTime + 0.009;
+    if (!valid.length) {
+      scheduleLoop(at);
+      finish();
       return;
     }
-
-    if (this.ctx.state === 'suspended') {
-      await this.ctx.resume();
-    }
-
-    let offset = this.ctx.currentTime + 0.015;
-    let totalDuration = 0;
-
+    let fadeIn = 0.004;
     for (let i = 0; i < valid.length; i++) {
       const { clip, buffer } = valid[i];
-      const overlap = i > 0 ? Math.min(clip.overlap ?? 0.04, buffer.duration * 0.25) : 0;
-      const startAt = Math.max(this.ctx.currentTime + 0.01, offset - overlap);
-
-      const src = this.ctx.createBufferSource();
-      src.buffer = buffer;
-      const g = this.ctx.createGain();
-      g.gain.value = this.getNormalizedSfxGain(clip.file, clip.gain ?? 1.0);
-      src.connect(g);
-      g.connect(this.sfxGain);
-
-      this.activeSfxNodes.add(src);
-      src.onended = () => {
-        this.activeSfxNodes.delete(src);
-        src.disconnect();
-        g.disconnect();
-      };
-
-      src.start(startAt);
-      offset = startAt + buffer.duration;
-      totalDuration = Math.max(totalDuration, offset - this.ctx.currentTime);
+      const next = valid[i + 1];
+      const overlap = next ? Math.max(0, Math.min(next.clip.overlap ?? 0.018,
+        buffer.duration / 4, next.buffer.duration / 4)) : 0;
+      this.schedule(clip, buffer, at, fadeIn, overlap || 0.009, false, next ? undefined : finish);
+      at += buffer.duration - overlap;
+      fadeIn = overlap || 0.004;
     }
-
-    if (options?.duckBgm) {
-      this.duckBgm(totalDuration);
-    }
-
-    options?.onStarted?.(totalDuration);
-
-    const endTimer = window.setTimeout(() => {
-      if (token !== this.sequenceToken) return;
-      if (options?.loopAfter) {
-        void this.startStandbyLoop(options.loopAfter);
-      }
-      options?.onEnded?.();
-      this.resolveActiveSequence();
-    }, Math.max(totalDuration * 1000 - 30, 0));
-    this.sequenceTimers.push(endTimer);
+    scheduleLoop(at - 0.009);
+    const duration = at - this.ctx.currentTime;
+    if (options?.duckBgm !== false) this.syncBgmDuckState(true);
+    options?.onStarted?.(duration);
   }
 
   public async playQuote(file: string): Promise<void> {
     const token = ++this.quoteToken;
     const buffer = await this.getDecodedBuffer(file);
     if (!buffer || !this.ctx || !this.sfxGain || token !== this.quoteToken) return;
-
-    if (this.ctx.state === 'suspended') {
-      await this.ctx.resume();
-    }
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
-    const g = this.ctx.createGain();
-    g.gain.value = this.getNormalizedSfxGain(file, 1.0);
-    src.connect(g);
-    g.connect(this.sfxGain);
-    this.activeSfxNodes.add(src);
-    src.onended = () => {
-      this.activeSfxNodes.delete(src);
-      src.disconnect();
-      g.disconnect();
-    };
+    if (this.ctx.state === 'suspended') await this.ctx.resume();
+    if (token !== this.quoteToken) return;
+    this.schedule({ file }, buffer, this.ctx.currentTime);
     this.duckBgm(buffer.duration);
-    src.start();
+  }
+
+  /**
+   * Picks one random installed BGM track for this session (instead of always loading a fixed default track).
+   */
+  public getStartupBgmTrack(): (typeof BGM_TRACKS)[number] | null {
+    if (this.startupBgmId) {
+      const cached = BGM_TRACKS.find((t) => t.id === this.startupBgmId);
+      if (cached && this.isSlotInstalled(cached.audioFile)) return cached;
+    }
+    const installed = BGM_TRACKS.filter((t) => this.isSlotInstalled(t.audioFile));
+    const pool = installed.length > 0 ? installed : BGM_TRACKS;
+    if (pool.length === 0) return null;
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    this.startupBgmId = picked.id;
+    return picked;
   }
 
   public async toggleBgm(trackId: string): Promise<string | null> {
@@ -672,6 +792,11 @@ class ZeztzSoundEngine {
     src.connect(this.bgmGain);
     this.bgmNode = src;
     this.activeBgmId = trackId;
+    // Match current duck state immediately (never burst loud if standby/SFX is already running!)
+    const factor = this.getTargetBgmDuckFactor();
+    this.bgmDuckFactor = factor;
+    this.bgmGain.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.bgmGain.gain.setValueAtTime(this.bgmVolume * factor, this.ctx.currentTime);
     src.start();
     return trackId;
   }

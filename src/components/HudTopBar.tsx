@@ -5,9 +5,13 @@ import {
   Film,
   Gauge,
   Keyboard,
+  Lock,
+  MessageSquare,
+  MessageSquareOff,
   Music,
   RotateCw,
   SlidersHorizontal,
+  Unlock,
   Volume2,
   VolumeX,
   X,
@@ -30,6 +34,10 @@ interface HudTopBarProps {
   onCycleQuality: () => void;
   cinematicEnabled: boolean;
   onToggleCinematic: () => void;
+  cameraLocked: boolean;
+  onToggleCameraLock: () => void;
+  hintsEnabled: boolean;
+  onToggleHints: () => void;
   onCameraPreset: (preset: CameraPreset) => void;
   onOpenCombo: () => void;
   onOpenAudioHub: () => void;
@@ -51,6 +59,10 @@ export const HudTopBar: React.FC<HudTopBarProps> = ({
   onCycleQuality,
   cinematicEnabled,
   onToggleCinematic,
+  cameraLocked,
+  onToggleCameraLock,
+  hintsEnabled,
+  onToggleHints,
   onCameraPreset,
   onOpenCombo,
   onOpenAudioHub,
@@ -123,6 +135,15 @@ export const HudTopBar: React.FC<HudTopBarProps> = ({
                 <Film size={14} />
                 <span>运镜</span>
               </button>
+              <button
+                type="button"
+                className={`hud-chip ${cameraLocked ? 'active' : ''}`}
+                onClick={onToggleCameraLock}
+                title={cameraLocked ? '解除视角锁定，恢复自由旋转缩放' : '锁定当前视角，防止操作腰带时误触旋转镜头'}
+              >
+                {cameraLocked ? <Lock size={13} /> : <Unlock size={13} />}
+                <span>{cameraLocked ? '已锁定' : '锁视角'}</span>
+              </button>
             </div>
 
             <div className="hud-capsule">
@@ -144,6 +165,15 @@ export const HudTopBar: React.FC<HudTopBarProps> = ({
               <button type="button" className="hud-chip" onClick={onOpenAudioHub}>
                 <Music size={14} />
                 <span>原声 {audioCoverage.installed}/{audioCoverage.expected}</span>
+              </button>
+              <button
+                type="button"
+                className={`hud-chip ${!hintsEnabled ? 'active' : ''}`}
+                onClick={onToggleHints}
+                title={hintsEnabled ? '关闭所有操作提示语与音效字幕' : '开启操作提示语与音效字幕'}
+              >
+                {hintsEnabled ? <MessageSquare size={14} /> : <MessageSquareOff size={14} />}
+                <span>{hintsEnabled ? '提示' : '无提示'}</span>
               </button>
               <button
                 type="button"
@@ -173,6 +203,15 @@ export const HudTopBar: React.FC<HudTopBarProps> = ({
                 <span>停止</span>
               </button>
             )}
+            <button
+              type="button"
+              className={`hud-chip ${cameraLocked ? 'active' : ''}`}
+              onClick={onToggleCameraLock}
+              title={cameraLocked ? '解除视角锁定' : '锁定当前视角'}
+            >
+              {cameraLocked ? <Lock size={13} /> : <Unlock size={13} />}
+              <span>{cameraLocked ? '已锁' : '锁视角'}</span>
+            </button>
             <button
               type="button"
               className={`hud-chip ${isLandscapeMode ? 'active' : ''}`}
@@ -229,6 +268,22 @@ export const HudTopBar: React.FC<HudTopBarProps> = ({
 
                 <div className="tools-section-label">功能工具</div>
                 <div className="tools-grid-2">
+                  <button
+                    type="button"
+                    className={`tools-btn ${cameraLocked ? 'active' : ''}`}
+                    onClick={onToggleCameraLock}
+                  >
+                    {cameraLocked ? <Lock size={14} /> : <Unlock size={14} />}
+                    <span>锁定视角 {cameraLocked ? '开' : '关'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`tools-btn ${!hintsEnabled ? 'active' : ''}`}
+                    onClick={onToggleHints}
+                  >
+                    {hintsEnabled ? <MessageSquare size={14} /> : <MessageSquareOff size={14} />}
+                    <span>操作提示 {hintsEnabled ? '开' : '关'}</span>
+                  </button>
                   <button
                     type="button"
                     className={`tools-btn ${cinematicEnabled ? 'active' : ''}`}

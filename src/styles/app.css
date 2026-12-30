@@ -13,7 +13,13 @@
   --safe-right: max(env(safe-area-inset-right, 0px), var(--toy-safe-right, 0px));
   --safe-x: max(12px, var(--safe-left), var(--safe-right));
   --stage-w: 100vw;
-  --stage-h: 100dvh;
+  --stage-h: 100vh;
+}
+
+@supports (height: 100dvh) {
+  :root {
+    --stage-h: 100dvh;
+  }
 }
 
 *,
@@ -28,6 +34,8 @@ body,
   margin: 0;
   padding: 0;
   width: 100%;
+  height: 100%;
+  height: 100vh;
   height: 100dvh;
   overflow: hidden;
   background: var(--bg);
@@ -47,8 +55,35 @@ input,
 .app-shell {
   position: relative;
   width: 100%;
+  height: 100%;
+  height: 100vh;
   height: 100dvh;
   overflow: hidden;
+}
+
+/* Low-end mobile WebView fallback only: disable heavy backdrop-filter blur over live WebGL canvas */
+.app-shell.low-end-device .capsem-drawer,
+.app-shell.low-end-device .tools-popover,
+.app-shell.low-end-device .modal-backdrop,
+.app-shell.low-end-device .mobile-thumb-bar,
+.app-shell.low-end-device .hud-capsule,
+.app-shell.low-end-device .subtitle-banner {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.app-shell.low-end-device .capsem-drawer,
+.app-shell.low-end-device .tools-popover,
+.app-shell.low-end-device .mobile-thumb-bar {
+  background: rgba(11, 16, 28, 0.96);
+}
+
+.capsem-thumb-placeholder {
+  display: block;
+  width: 78%;
+  height: 78%;
+  border-radius: 50%;
+  opacity: 0.72;
 }
 
 /* Mobile Hybrid CSS 90° Forced-Landscape Fallback (iOS Safari / WKWebView safe) */
@@ -56,11 +91,12 @@ input,
   position: fixed;
   top: 50%;
   left: 50%;
+  width: 100vh;
   width: 100dvh;
   height: 100vw;
   transform: translate(-50%, -50%) rotate(90deg);
   transform-origin: center center;
-  --stage-w: 100dvh;
+  --stage-w: 100vh;
   --stage-h: 100vw;
   /* Remap physical safe areas under 90° CW rotation: top <- left, right <- top, bottom <- right, left <- bottom */
   --safe-top: max(env(safe-area-inset-left, 0px), var(--toy-safe-left, 0px));
@@ -68,6 +104,12 @@ input,
   --safe-bottom: max(env(safe-area-inset-right, 0px), var(--toy-safe-right, 0px));
   --safe-left: max(env(safe-area-inset-bottom, 0px), var(--toy-safe-bottom, 0px));
   --safe-x: max(14px, var(--safe-left), var(--safe-right));
+}
+
+@supports (height: 100dvh) {
+  .app-shell.forced-landscape {
+    --stage-w: 100dvh;
+  }
 }
 
 .app-shell.forced-landscape .hud-topbar {
@@ -85,17 +127,138 @@ input,
   position: absolute;
   left: var(--safe-x);
   right: var(--safe-x);
-  max-width: min(560px, calc(var(--stage-w) - 2 * var(--safe-x)));
+  bottom: calc(6px + var(--safe-bottom));
+  max-width: min(460px, calc(var(--stage-w) - 2 * var(--safe-x)));
   margin: 0 auto;
+  gap: 4px;
+}
+
+.app-shell.forced-landscape .mobile-swipe-up-hint {
+  padding: 2px 14px 3px;
+  gap: 2px;
+}
+
+.app-shell.forced-landscape .swipe-up-hint-row {
+  font-size: 10.5px;
+}
+
+.app-shell.forced-landscape .mobile-thumb-bar {
+  padding: 5px 8px;
+  border-radius: 14px;
+  gap: 6px;
+}
+
+.app-shell.forced-landscape .thumb-btn {
+  height: 34px;
+  padding: 0 11px;
+  font-size: 12px;
+  border-radius: 10px;
+}
+
+.app-shell.forced-landscape .thumb-btn.icon {
+  width: 34px;
 }
 
 .app-shell.forced-landscape .capsem-drawer.compact {
   position: absolute;
   left: var(--safe-x);
   right: var(--safe-x);
-  max-width: min(720px, calc(var(--stage-w) - 2 * var(--safe-x)));
+  bottom: calc(4px + var(--safe-bottom));
+  max-width: min(760px, calc(var(--stage-w) - 2 * var(--safe-x)));
   margin: 0 auto;
-  max-height: calc(var(--stage-h) - 56px);
+  border-radius: 14px;
+  max-height: calc(var(--stage-h) - 52px);
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .drawer-header {
+  padding: 3px 10px 3px;
+  gap: 3px;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .drawer-swipe-down-hint {
+  padding: 1px 0 1px;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .swipe-down-hint-row,
+.app-shell.forced-landscape .capsem-drawer.compact .drawer-sub-hint {
+  display: none;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .drawer-title {
+  font-size: 11px;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .search-input {
+  height: 24px;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .drawer-collapse-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .filter-pill {
+  height: 20px;
+  padding: 0 7px;
+  font-size: 10px;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .drawer-filter-row {
+  touch-action: none;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .capsem-carousel {
+  gap: 6px;
+  padding: 2px 10px 6px;
+  touch-action: none;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .capsem-card {
+  flex: 0 0 100px;
+  padding: 4px 6px 4px;
+  border-radius: 10px;
+  gap: 2px;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .capsem-code {
+  font-size: 9px;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .mini-icon-btn {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .capsem-thumb-wrap {
+  width: 32px;
+  height: 32px;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .capsem-thumb {
+  width: 30px;
+  height: 30px;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .capsem-card.dualmare-card .capsem-thumb-wrap {
+  width: 56px;
+  height: 32px;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .capsem-card.dualmare-card .capsem-thumb {
+  width: 54px;
+  height: 32px;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .capsem-name-zh {
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+
+.app-shell.forced-landscape .capsem-drawer.compact .capsem-name-ja {
+  font-size: 8.5px;
+  line-height: 1.15;
 }
 
 .app-shell.forced-landscape .tools-popover {
@@ -106,8 +269,34 @@ input,
 .app-shell.forced-landscape .modal-backdrop,
 .app-shell.forced-landscape .finisher-screen-fx-canvas,
 .app-shell.forced-landscape .flying-capsem-handoff,
-.app-shell.forced-landscape .swipe-ghost {
+.app-shell.forced-landscape .swipe-ghost,
+.app-shell.forced-landscape .subtitle-banner {
   position: absolute;
+}
+
+.app-shell.forced-landscape .subtitle-banner {
+  top: calc(44px + var(--safe-top));
+  max-width: min(76%, 460px);
+  padding: 3px 12px;
+  border-radius: 999px;
+}
+
+.app-shell.forced-landscape .subtitle-banner .subtitle-ja {
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.app-shell.forced-landscape .subtitle-banner .subtitle-zh {
+  display: none;
+}
+
+.app-shell.forced-landscape .belt-gesture-overlay.spin-mode,
+.app-shell.forced-landscape .belt-gesture-overlay.lever-mode {
+  display: none;
+}
+
+.app-shell.forced-landscape .belt-gesture-overlay.drop-mode {
+  transform: translate(-50%, -50%) scale(0.76);
 }
 
 .app-shell.forced-landscape .modal-card {
@@ -584,6 +773,15 @@ input,
   align-items: stretch;
   gap: 6px;
   touch-action: none;
+  transition:
+    opacity 0.2s ease,
+    transform 0.22s ease;
+}
+
+.mobile-thumb-dock.hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(16px);
 }
 
 .mobile-swipe-up-hint {
@@ -735,6 +933,9 @@ input,
   max-width: 600px;
   margin: 0 auto;
   border-radius: 20px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   transition:
     transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
     opacity 0.22s ease;
@@ -1388,6 +1589,7 @@ input,
 .modal-card {
   width: 100%;
   max-width: 520px;
+  max-height: 86vh;
   max-height: 86dvh;
   overflow-y: auto;
   padding: 18px;
@@ -2049,4 +2251,351 @@ input,
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
+}
+
+/* =========================================================================
+   BILIBILI TOY FOLLOW-AUTHOR TRIAL GATE & MODAL
+   ========================================================================= */
+.boot-toy-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: rgba(251, 114, 153, 0.12);
+  border: 1px solid rgba(251, 114, 153, 0.34);
+  font-size: 11px;
+  line-height: 1.45;
+  color: #ffd3e1;
+  margin-bottom: 14px;
+}
+
+.boot-toy-notice svg {
+  flex-shrink: 0;
+  color: #fb7299;
+}
+
+.capsem-card.locked {
+  opacity: 0.78;
+}
+
+.capsem-card.locked .capsem-thumb {
+  filter: saturate(0.75) brightness(0.92);
+}
+
+.capsem-lock-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(251, 114, 153, 0.2);
+  border: 1px solid rgba(251, 114, 153, 0.45);
+  color: #ffadc6;
+  font-size: 9px;
+  font-weight: 800;
+  vertical-align: middle;
+}
+
+.combo-item.locked {
+  opacity: 0.88;
+}
+
+.combo-play-pill.locked {
+  background: rgba(251, 114, 153, 0.18);
+  border: 1px solid rgba(251, 114, 153, 0.4);
+  color: #ffbed2;
+}
+
+.follow-modal {
+  max-width: 440px;
+}
+
+.follow-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.follow-target-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(24, 212, 196, 0.14);
+  border: 1px solid rgba(24, 212, 196, 0.36);
+  color: #9bfef5;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.follow-author-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.follow-author-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid rgba(251, 114, 153, 0.65);
+  flex-shrink: 0;
+}
+
+.follow-author-avatar.fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #fb7299, #ff2438);
+  color: #ffffff;
+}
+
+.follow-author-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.follow-author-meta strong {
+  font-size: 15px;
+  color: #ffffff;
+}
+
+.follow-author-meta span {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.follow-modal-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #d6e4f7;
+}
+
+.follow-modal-desc strong {
+  color: #ffffff;
+}
+
+.follow-status-banner {
+  padding: 9px 11px;
+  border-radius: 11px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #d8e6f8;
+}
+
+.follow-status-banner.not_logged_in,
+.follow-status-banner.error {
+  background: rgba(255, 166, 48, 0.12);
+  border-color: rgba(255, 166, 48, 0.36);
+  color: #ffd79a;
+}
+
+.follow-status-banner.unlocked {
+  background: rgba(24, 212, 196, 0.15);
+  border-color: rgba(24, 212, 196, 0.42);
+  color: #96fff4;
+}
+
+.follow-modal-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.follow-cta-btn {
+  background: linear-gradient(135deg, #fb7299, #ff2438) !important;
+  box-shadow: 0 10px 24px rgba(251, 114, 153, 0.3) !important;
+}
+
+.follow-dismiss-link {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 6px 4px 2px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.follow-dismiss-link:hover {
+  color: var(--text);
+}
+
+.spin-icon {
+  animation: spinRing 1s linear infinite;
+}
+
+/* Native Mobile Landscape Compact Drawer & Dock (keeps 3D Driver clearly visible above) */
+@media (max-height: 520px) and (orientation: landscape) {
+  .subtitle-banner {
+    top: calc(44px + var(--safe-top));
+    max-width: min(76vw, 460px);
+    padding: 3px 12px;
+    border-radius: 999px;
+  }
+
+  .subtitle-banner .subtitle-ja {
+    font-size: 11px;
+    line-height: 1.25;
+  }
+
+  .subtitle-banner .subtitle-zh {
+    display: none;
+  }
+
+  .belt-gesture-overlay.spin-mode,
+  .belt-gesture-overlay.lever-mode {
+    display: none;
+  }
+
+  .belt-gesture-overlay.drop-mode {
+    transform: translate(-50%, -50%) scale(0.76);
+  }
+
+  .mobile-thumb-dock {
+    left: var(--safe-x);
+    right: var(--safe-x);
+    bottom: calc(6px + var(--safe-bottom));
+    max-width: min(460px, calc(100vw - 2 * var(--safe-x)));
+    gap: 4px;
+  }
+
+  .mobile-swipe-up-hint {
+    padding: 2px 14px 3px;
+    gap: 2px;
+  }
+
+  .swipe-up-hint-row {
+    font-size: 10.5px;
+  }
+
+  .mobile-thumb-bar {
+    padding: 5px 8px;
+    border-radius: 14px;
+    gap: 6px;
+  }
+
+  .thumb-btn {
+    height: 34px;
+    padding: 0 11px;
+    font-size: 12px;
+    border-radius: 10px;
+  }
+
+  .thumb-btn.icon {
+    width: 34px;
+  }
+
+  .capsem-drawer.compact {
+    left: var(--safe-x);
+    right: var(--safe-x);
+    bottom: calc(4px + var(--safe-bottom));
+    max-width: min(760px, calc(100vw - 2 * var(--safe-x)));
+    border-radius: 14px;
+    max-height: calc(100vh - 52px);
+    max-height: calc(100dvh - 52px);
+  }
+
+  .capsem-drawer.compact .drawer-header {
+    padding: 3px 10px 3px;
+    gap: 3px;
+  }
+
+  .capsem-drawer.compact .drawer-swipe-down-hint {
+    padding: 1px 0 1px;
+  }
+
+  .capsem-drawer.compact .swipe-down-hint-row,
+  .capsem-drawer.compact .drawer-sub-hint {
+    display: none;
+  }
+
+  .capsem-drawer.compact .drawer-title {
+    font-size: 11px;
+  }
+
+  .capsem-drawer.compact .search-input {
+    height: 24px;
+  }
+
+  .capsem-drawer.compact .drawer-collapse-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+  }
+
+  .capsem-drawer.compact .filter-pill {
+    height: 20px;
+    padding: 0 7px;
+    font-size: 10px;
+  }
+
+  .capsem-drawer.compact .capsem-carousel {
+    gap: 6px;
+    padding: 2px 10px 6px;
+  }
+
+  .capsem-drawer.compact .capsem-card {
+    flex: 0 0 100px;
+    padding: 4px 6px 4px;
+    border-radius: 10px;
+    gap: 2px;
+  }
+
+  .capsem-drawer.compact .capsem-code {
+    font-size: 9px;
+  }
+
+  .capsem-drawer.compact .mini-icon-btn {
+    width: 17px;
+    height: 17px;
+    border-radius: 5px;
+  }
+
+  .capsem-drawer.compact .capsem-thumb-wrap {
+    width: 32px;
+    height: 32px;
+  }
+
+  .capsem-drawer.compact .capsem-thumb {
+    width: 30px;
+    height: 30px;
+  }
+
+  .capsem-drawer.compact .capsem-card.dualmare-card .capsem-thumb-wrap {
+    width: 56px;
+    height: 32px;
+  }
+
+  .capsem-drawer.compact .capsem-card.dualmare-card .capsem-thumb {
+    width: 54px;
+    height: 32px;
+  }
+
+  .capsem-drawer.compact .capsem-name-zh {
+    font-size: 10.5px;
+    line-height: 1.2;
+  }
+
+  .capsem-drawer.compact .capsem-name-ja {
+    font-size: 8.5px;
+    line-height: 1.15;
+  }
 }

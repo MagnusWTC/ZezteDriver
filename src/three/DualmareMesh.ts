@@ -315,13 +315,13 @@ export class DualmareMesh {
     this.buttonGroup.add(btnMesh);
     this.group.add(this.buttonGroup);
 
-    // Generous raycast hit-box on the top orange-red button (maps to 'lever' press action!)
+    // Generous raycast hit-box on the top orange-red button (independent of the locked belt lever)
     this.buttonHitMesh = new THREE.Mesh(
       new THREE.BoxGeometry(1.12, 0.7, 0.74),
       new THREE.MeshBasicMaterial({ visible: false })
     );
     this.buttonHitMesh.position.set(0, 0.16, 0.04);
-    this.buttonHitMesh.userData.interactive = 'lever';
+    this.buttonHitMesh.userData.interactive = 'top';
     this.buttonGroup.add(this.buttonHitMesh);
 
     // =========================================================================
@@ -614,9 +614,9 @@ export class DualmareMesh {
     this.applyWingAngles();
   }
 
-  public triggerButtonPress(): void {
+  public triggerButtonPress(spin = true): void {
     this.buttonPressAnim = 1.0;
-    this.addSpinImpulse(-14.5);
+    if (spin) this.addSpinImpulse(-14.5);
   }
 
   public addSpinImpulse(impulse: number): void {

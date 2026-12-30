@@ -59,30 +59,43 @@ export const BeltGestureHint: React.FC<BeltGestureHintProps> = ({
   }
 
   // Hide spin/lever guides while actively dragging or when no Capsem is loaded
-  if (isSpinDragging || !activeCapsem) return null;
+  // Dualmare already has a subtitle and thumb control. Leave its small top button unobstructed.
+  if (isSpinDragging || !activeCapsem || activeCapsem.modelType === 'dualmare') return null;
 
   const accent = activeCapsem.ledColor;
   const isExdream = activeCapsem.modelType === 'exdream';
+  const isNox = activeCapsem.modelType === 'nox';
   const showSpinHint =
     phase === 'henshin_ready' ||
     phase === 'finisher_ready' ||
     phase === 'super_finisher_ready' ||
-    (phase === 'inserted' && isExdream);
+    (phase === 'inserted' && (isExdream || isNox));
 
   if (showSpinHint) {
     const label =
       phase === 'super_finisher_ready'
         ? '滑动胶囊 · 发动超必杀!'
         : phase === 'finisher_ready'
-          ? '滑动胶囊 · 发动必杀!'
+          ? isNox
+            ? '↻ 继续拖动旋转 360° · 发动必杀!'
+            : '滑动胶囊 · 发动必杀!'
+          : isNox
+            ? phase === 'inserted'
+              ? '↻ 拖动旋转驱动器 180° · 进入待机'
+              : '↻ 继续拖动旋转 360° · 展开变身!'
           : isExdream
-            ? '滑动旋转 · 展开超梦双翼!'
+            ? (activeCapsem.id === 'agent'
+              ? '滑动旋转 · 展开蓝色双翼!'
+              : activeCapsem.id === 'heart_of_impact'
+              ? '左右滑动 · 旋转冲击之心展开双翼!'
+              : '滑动旋转 · 展开超梦双翼!')
             : '左右滑动 · 旋转胶囊变身';
 
     return (
       <div
         className="belt-gesture-overlay spin-mode"
         style={{
+          marginTop: activeCapsem.id === 'agent' ? (isCompact ? 110 : -184) : undefined,
           left: `${anchor.x}px`,
           top: `${anchor.y}px`,
           ['--hint-accent' as string]: accent,
@@ -100,9 +113,8 @@ export const BeltGestureHint: React.FC<BeltGestureHintProps> = ({
     );
   }
 
-  // Priority 3: Mobile/touch lever flick hint right after inserting a standard/Dualmare Capsem
-  if (isCompact && phase === 'inserted') {
-    const isDualmare = activeCapsem.modelType === 'dualmare';
+  // Priority 3: Mobile/touch lever flick hint right after inserting a standard Capsem (never shown on NOX!)
+  if (isCompact && phase === 'inserted' && !isNox) {
     return (
       <div
         className="belt-gesture-overlay lever-mode"
@@ -115,7 +127,7 @@ export const BeltGestureHint: React.FC<BeltGestureHintProps> = ({
       >
         <div className="belt-lever-badge">
           <span className="lever-arrow-down">↓</span>
-          <span>{isDualmare ? '点击顶部按钮触发变身待机' : '点击 / 下滑左侧触发杆'}</span>
+          <span>点击 / 下滑左侧触发杆</span>
         </div>
       </div>
     );

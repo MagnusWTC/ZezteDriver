@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Play, Power, Volume2 } from 'lucide-react';
+import { Power, UserPlus, Volume2 } from 'lucide-react';
 import { type AudioPreloadProgress, soundEngine } from '../audio/soundEngine';
 
 interface BootLoaderProps {
-  onLaunch: (withBgm: boolean) => void;
+  onLaunch: () => void;
+  followTrialNotice?: string;
 }
 
-export const BootLoader: React.FC<BootLoaderProps> = ({ onLaunch }) => {
+export const BootLoader: React.FC<BootLoaderProps> = ({ onLaunch, followTrialNotice }) => {
   const [progress, setProgress] = useState<AudioPreloadProgress>({
     loaded: 0,
     total: 1,
@@ -30,11 +31,11 @@ export const BootLoader: React.FC<BootLoaderProps> = ({ onLaunch }) => {
     };
   }, []);
 
-  const handleStart = async (withBgm: boolean) => {
+  const handleStart = async () => {
     if (!ready || launching) return;
     setLaunching(true);
     await soundEngine.unlockAndWarmup();
-    onLaunch(withBgm);
+    onLaunch();
   };
 
   return (
@@ -78,25 +79,22 @@ export const BootLoader: React.FC<BootLoaderProps> = ({ onLaunch }) => {
           )}
         </div>
 
+        {followTrialNotice && (
+          <div className="boot-toy-notice">
+            <UserPlus size={14} />
+            <span>{followTrialNotice}</span>
+          </div>
+        )}
+
         <div className="boot-actions">
           <button
             type="button"
             className="boot-btn primary"
             disabled={!ready || launching}
-            onClick={() => void handleStart(false)}
+            onClick={() => void handleStart()}
           >
             <Power size={18} />
             <span>{launching ? '启动中...' : 'LAUNCH DRIVER · 启动变身器'}</span>
-          </button>
-
-          <button
-            type="button"
-            className="boot-btn secondary"
-            disabled={!ready || launching}
-            onClick={() => void handleStart(true)}
-          >
-            <Play size={16} />
-            <span>LAUNCH + PLAY VISIONS</span>
           </button>
         </div>
 

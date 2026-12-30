@@ -4,7 +4,8 @@ export type CapsemCategory =
   | 'esprim'
   | 'paradigm'
   | 'upgrade'
-  | 'rival';
+  | 'rival'
+  | 'legend';
 
 export type DriverPhase =
   | 'idle'
@@ -40,19 +41,28 @@ export type PixelAnimKind =
   | 'dark'
   | 'gun'
   | 'wolf'
-  | 'dragon';
+  | 'dragon'
+  | 'heart_of_impact';
+
+export type DriverPart = 'lever' | 'top' | 'capsem' | 'release';
 
 export interface CapsemAudioMap {
   insertSfx: string;
   standbyLoop: string;
-  leverCallSfx: string;
+  /** NOX calls the name on insertion; Midnight has a second half to attach. */
+  insertFollowupSfx?: string;
+  leverCallSfx?: string;
   henshinStandbyLoop: string;
   henshinJingle: string;
   abilitySfx: string;
+  abilityFallbackSfx?: string;
   finisherStandbyLoop: string;
-  superFinisherStandbyLoop: string;
+  superFinisherStandbyLoop?: string;
   finisherSfx: string;
-  superFinisherSfx: string;
+  finisherFallbackSfx?: string;
+  superFinisherFallbackIntro?: string;
+  superFinisherFallbackSfx?: string;
+  superFinisherSfx?: string;
 }
 
 export interface CapsemItem {
@@ -77,17 +87,16 @@ export interface CapsemItem {
   strapGlowColor: string;
   /** Zoetrope 4-frame pixel art style */
   pixelAnim: PixelAnimKind;
-  /** Physical 3D/2D form factor: spherical Capsem, winged DX Dualmare, or full Ex-Dream belt unit */
-  modelType?: 'sphere' | 'dualmare' | 'exdream';
+  /** Physical 3D/2D form factor: spherical Capsem, winged DX Dualmare, Ex-Dream belt, DX NOX, Knight Invoker Buckle, Lord Invoker, or Breakam Dawn */
+  modelType?: 'sphere' | 'dualmare' | 'exdream' | 'nox' | 'knight_invoker' | 'lord_invoker' | 'breakam_dawn';
   /** Official Ex-Dream mirror-ball rainbow LED illumination */
   rainbowLed?: boolean;
-  /** Show-accurate voice callouts for live subtitle display */
   callouts: {
     lever: string;
     henshin: string;
     ability: string;
     finisher: string;
-    superFinisher: string;
+    superFinisher?: string;
   };
   audio: CapsemAudioMap;
 }
@@ -112,7 +121,7 @@ export interface BgmTrack {
 
 export interface ComboStep {
   delayMs: number;
-  action: 'quote' | 'bgm' | 'insert' | 'lever' | 'spin' | 'release' | 'camera';
+  action: 'quote' | 'bgm' | 'insert' | 'lever' | 'top' | 'spin' | 'release' | 'camera';
   targetId?: string;
   pressCount?: number;
   cameraPreset?: CameraPreset;
@@ -139,6 +148,7 @@ export interface SoundManifestFile {
   version: number;
   updatedAt: string;
   availableFiles: string[];
+  hashedFiles?: Record<string, string>;
 }
 
 export interface SoundSlotDescriptor {

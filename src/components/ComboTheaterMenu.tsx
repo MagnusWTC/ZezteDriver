@@ -1,16 +1,25 @@
 import React from 'react';
-import { Clapperboard, Play, X } from 'lucide-react';
+import { Clapperboard, Lock, Play, X } from 'lucide-react';
 import { COMBO_SCRIPTS } from '../data/capsems';
 import type { ComboScript } from '../types/driver';
+import { isFreeTrialCapsem } from '../utils/bilibiliToy';
 
 interface ComboTheaterMenuProps {
   open: boolean;
+  followLocked?: boolean;
   onClose: () => void;
   onRunCombo: (script: ComboScript) => void;
 }
 
+export function isComboFreeTrial(script: ComboScript): boolean {
+  const insertSteps = script.steps.filter((s) => s.action === 'insert' && s.targetId);
+  if (insertSteps.length === 0) return isFreeTrialCapsem(script.capsemId);
+  return insertSteps.every((s) => isFreeTrialCapsem(s.targetId!));
+}
+
 export const ComboTheaterMenu: React.FC<ComboTheaterMenuProps> = ({
   open,
+  followLocked = false,
   onClose,
   onRunCombo,
 }) => {
@@ -36,26 +45,37 @@ export const ComboTheaterMenu: React.FC<ComboTheaterMenuProps> = ({
         </p>
 
         <div className="combo-list">
-          {COMBO_SCRIPTS.map((script) => (
-            <button
-              key={script.id}
-              type="button"
-              className="combo-item"
-              style={{ ['--combo-accent' as string]: script.accentColor }}
-              onClick={() => {
-                onRunCombo(script);
-                onClose();
-              }}
-            >
-              <div className="combo-item-text">
-                <strong>{script.titleZh}</strong>
-                <span>{script.subtitleZh}</span>
-              </div>
-              <span className="combo-play-pill">
-                <Play size={14} /> 播放
-              </span>
-            </button>
-          ))}
+          {COMBO_SCRIPTS.map((script) => {
+            const locked = followLocked && !isComboFreeTrial(script);
+            return (
+              <button
+                key={script.id}
+                type="button"
+                className={`combo-item ${locked ? 'locked' : ''}`}
+                style={{ ['--combo-accent' as string]: script.accentColor }}
+                onClick={() => {
+                  onRunCombo(script);
+                  onClose();
+                }}
+              >
+                <div className="combo-item-text">
+                  <strong>{script.titleZh}</strong>
+                  <span>{script.subtitleZh}</span>
+                </div>
+                <span className={`combo-play-pill ${locked ? 'locked' : ''}`}>
+                  {locked ? (
+                    <>
+                      <Lock size={13} /> 关注解锁
+                    </>
+                  ) : (
+                    <>
+                      <Play size={14} /> 播放
+                    </>
+                  )}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

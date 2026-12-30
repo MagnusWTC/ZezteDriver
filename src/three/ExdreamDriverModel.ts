@@ -1,6 +1,51 @@
 import * as THREE from 'three';
-import type { AudioEnergy, DriverPhase } from '../types/driver';
+import type { AudioEnergy, CapsemItem, DriverPhase } from '../types/driver';
+import { AgentCapsemMesh } from './AgentCapsemMesh';
+import { CapsemMesh } from './CapsemMesh';
 import { ExdreamCapsemMesh } from './ExdreamCapsemMesh';
+
+interface ExdreamMountedCapsem {
+  readonly group: THREE.Group;
+  addSpinImpulse(vel: number): void;
+  applyManualDragDelta(deltaRad: number): void;
+  setGlow(intensity: number, color?: THREE.Color): void;
+  update(dt: number, idleSpinSpeed?: number): void;
+}
+
+class SphereCapsemMountAdapter implements ExdreamMountedCapsem {
+  public readonly group = new THREE.Group();
+  private readonly mesh: CapsemMesh;
+
+  constructor(capsem: CapsemItem) {
+    this.mesh = new CapsemMesh(capsem);
+    // Fit the 1:1 spherical Capsem cleanly into the Ex-Dream central socket
+    // while keeping its equatorial zoetrope band front-facing and directly swipeable.
+    this.mesh.group.scale.setScalar(1.04);
+    this.mesh.group.position.set(0, 0, 0.14);
+    this.group.add(this.mesh.group);
+    this.group.visible = false;
+  }
+
+  public applyCapsem(capsem: CapsemItem): void {
+    this.mesh.applyCapsem(capsem);
+  }
+
+  public addSpinImpulse(vel: number): void {
+    this.mesh.addSpinImpulse(vel);
+  }
+
+  public applyManualDragDelta(deltaRad: number): void {
+    this.mesh.applyManualDragDelta(deltaRad);
+  }
+
+  public setGlow(intensity: number, color?: THREE.Color): void {
+    this.mesh.setGlowIntensity(intensity, color);
+  }
+
+  public update(dt: number): void {
+    this.mesh.update(dt);
+  }
+}
 
 /**
  * 1:1 假面骑士 ZZZ 超梦驱动器（Zeztz Exdream Driver）腰带配件 3D 模型模块
@@ -34,7 +79,7 @@ function applyCsmStudioShader(
     cavityDarken: number;
     key: string;
   }
-): void {
+): THREE.Color {
   const rimCol = new THREE.Color(options.rimColorHex);
   mat.customProgramCacheKey = () => `zeztz_csm_studio_${options.key}`;
   mat.onBeforeCompile = (shader) => {
@@ -55,19 +100,20 @@ function applyCsmStudioShader(
       .replace(
         '#include <dithering_fragment>',
         /* glsl */ `
-        vec3 csmViewDir = normalize(vViewPosition);
-        float csmNdotV = clamp(dot(normalize(normal), csmViewDir), 0.0, 1.0);
+        vec3 csmViewDir = normalize(vViewPosition + vec3(1e-6));
+        float csmNdotV = clamp(dot(normalize(normal + vec3(1e-6)), csmViewDir), 0.0001, 0.9999);
         // Deep candy-coat / die-cast shadow contrast at oblique angles
         float csmContrast = mix(1.0 - uCsmCavityDarken, 1.04, pow(csmNdotV, 0.55));
         gl_FragColor.rgb *= csmContrast;
         // Crisp studio cyclorama grazing Fresnel rim highlight (matches DriverModel piano-black!)
-        float csmFresnel = pow(1.0 - csmNdotV, 3.2);
+        float csmFresnel = pow(max(1.0 - csmNdotV, 0.0001), 3.2);
         gl_FragColor.rgb += uCsmRimColor * csmFresnel * uCsmRimStrength;
         #include <dithering_fragment>
         `
       );
   };
   mat.needsUpdate = true;
+  return rimCol;
 }
 
 function createStrapTextures(): { colorTex: THREE.CanvasTexture; bumpTex: THREE.CanvasTexture } {
@@ -272,7 +318,13 @@ function createWingReflectorTextures(): {
 
 export class ExdreamDriverModel {
   public readonly group = new THREE.Group();
-  public readonly exdreamCapsem = new ExdreamCapsemMesh();
+  private readonly exdreamCapsem = new ExdreamCapsemMesh();
+  private agentCapsem?: AgentCapsemMesh;
+  private sphereCapsem?: SphereCapsemMountAdapter;
+  private mountedCapsem: ExdreamMountedCapsem = this.exdreamCapsem;
+  private mountedVariantId = 'exdream';
+  private agentFinishApplied = false;
+  private readonly applyFinish: (agent: boolean) => void;
 
   // Interactive invisible raycast hit-meshes:
   // - turbineHitMesh: center docked Exdream Capsem (drag/click to spin)
@@ -355,7 +407,7 @@ export class ExdreamDriverModel {
       reflectivity: 0.95,
       envMapIntensity: 1.05,
     });
-    applyCsmStudioShader(matRedArmor, {
+    const armorRim = applyCsmStudioShader(matRedArmor, {
       rimColorHex: 0xffc8d0,
       rimStrength: 0.24,
       cavityDarken: 0.28,
@@ -370,7 +422,7 @@ export class ExdreamDriverModel {
       clearcoatRoughness: 0.1,
       envMapIntensity: 0.95,
     });
-    applyCsmStudioShader(matRedInner, {
+    const collarRim = applyCsmStudioShader(matRedInner, {
       rimColorHex: 0xffb8c4,
       rimStrength: 0.18,
       cavityDarken: 0.3,
@@ -390,12 +442,32 @@ export class ExdreamDriverModel {
       clearcoatRoughness: 0.1,
       envMapIntensity: 1.15,
     });
-    applyCsmStudioShader(this.matGoldBlade, {
+    const bladeRim = applyCsmStudioShader(this.matGoldBlade, {
       rimColorHex: 0xfff0c4,
       rimStrength: 0.28,
       cavityDarken: 0.24,
       key: 'gold_blade',
     });
+
+    // Keep the same hinges, hit targets and lighting rig. Remove the champagne albedo
+    // in Agent mode (multiplying it by blue would produce muddy grey blades).
+    this.applyFinish = (agent) => {
+      matRedArmor.color.setHex(agent ? 0xd6dce4 : 0x94121e);
+      matRedInner.color.setHex(agent ? 0x98abc1 : 0x760c16);
+      armorRim.setHex(agent ? 0xc3e7ff : 0xffc8d0);
+      collarRim.setHex(agent ? 0xb4e0ff : 0xffb8c4);
+      bladeRim.setHex(agent ? 0x9deaff : 0xfff0c4);
+      this.matGoldBlade.map = agent ? null : goldTex.colorTex;
+      this.matGoldBlade.metalness = agent ? 0.54 : 0.86;
+      this.matGoldBlade.color.setHex(agent ? 0x0979f5 : 0xd8a83a);
+      this.matGoldBlade.emissive.setHex(agent ? 0x0156d9 : 0x261602);
+      this.matGoldBlade.needsUpdate = true;
+      this.emeraldGlowColor.setHex(agent ? 0x57caff : 0x36f4e4);
+      this.emeraldBaseColor.setHex(agent ? 0x215eb3 : 0x206852);
+      this.amberColor.setHex(agent ? 0xb5ecff : 0xffbe24);
+      this.leverFinMat.color.setHex(agent ? 0x278def : 0x0ab48e);
+      this.leverGripMat.color.setHex(agent ? 0x81deff : 0x52f2d2);
+    };
 
     // Exact DriverModel piano-black & charcoal housing materials for 100% series consistency!
     const matBlackTrim = new THREE.MeshPhysicalMaterial({
@@ -1199,7 +1271,7 @@ export class ExdreamDriverModel {
 
     // --- 7. 超梦胶囊（ExdreamCapsemMesh）中央装填位 ---
     this.capsemMountGroup.position.set(0, 0, 0.48);
-    this.capsemMountGroup.add(this.exdreamCapsem.group);
+    this.capsemMountGroup.add(this.mountedCapsem.group);
     this.group.add(this.capsemMountGroup);
 
     // --- 8. 1:1 原装泽兹驱动器左上弹出式翠绿扳机按钮（Lever） ---
@@ -1286,6 +1358,55 @@ export class ExdreamDriverModel {
     this.group.add(this.releaseHitMesh);
   }
 
+  private syncFinishForPhase(phase?: DriverPhase): void {
+    const isHeartTransformed =
+      this.mountedVariantId === 'heart_of_impact' &&
+      (phase === 'transformed' || phase === 'finisher_ready' || phase === 'super_finisher_ready');
+    const wantAgentFinish = this.mountedVariantId === 'agent' || isHeartTransformed;
+    if (wantAgentFinish !== this.agentFinishApplied) {
+      this.agentFinishApplied = wantAgentFinish;
+      this.applyFinish(wantAgentFinish);
+    }
+  }
+
+  public setMountedCapsem(capsem: CapsemItem, phase?: DriverPhase): void {
+    const targetId = capsem.id;
+    const isAgent = targetId === 'agent';
+    const isSphere = targetId !== 'exdream' && !isAgent;
+
+    if (targetId === this.mountedVariantId) {
+      if (isSphere && this.sphereCapsem) {
+        this.sphereCapsem.applyCapsem(capsem);
+      }
+      this.syncFinishForPhase(phase);
+      return;
+    }
+
+    this.setCapsemLoaded(false, true);
+    if (isAgent) {
+      if (!this.agentCapsem) {
+        this.agentCapsem = new AgentCapsemMesh();
+        this.capsemMountGroup.add(this.agentCapsem.group);
+      }
+      this.mountedCapsem = this.agentCapsem;
+    } else if (isSphere) {
+      if (!this.sphereCapsem) {
+        this.sphereCapsem = new SphereCapsemMountAdapter(capsem);
+        this.capsemMountGroup.add(this.sphereCapsem.group);
+      } else {
+        this.sphereCapsem.applyCapsem(capsem);
+      }
+      this.mountedCapsem = this.sphereCapsem;
+    } else {
+      this.mountedCapsem = this.exdreamCapsem;
+    }
+
+    this.mountedVariantId = targetId;
+    this.spinVelocity = this.manualDragGlow = 0;
+    this.agentFinishApplied = !isAgent; // force syncFinishForPhase to apply cleanly
+    this.syncFinishForPhase(phase);
+  }
+
   public isCapsemLoaded(): boolean {
     return this.capsemLoaded;
   }
@@ -1294,19 +1415,19 @@ export class ExdreamDriverModel {
     const changed = this.capsemLoaded !== loaded;
     this.capsemLoaded = loaded;
     if (loaded) {
-      this.exdreamCapsem.group.visible = true;
+      this.mountedCapsem.group.visible = true;
       if (instant) {
         this.capsemInsertAnim = 1.0;
       } else if (changed) {
         this.capsemInsertAnim = 0.0;
         this.manualWingsOpen = false;
         this.wingDeployAmount = 0.0;
-        this.exdreamCapsem.addSpinImpulse(-10.5);
+        this.mountedCapsem.addSpinImpulse(-10.5);
       }
     } else {
       if (instant) {
         this.capsemInsertAnim = 0.0;
-        this.exdreamCapsem.group.visible = false;
+        this.mountedCapsem.group.visible = false;
         this.manualWingsOpen = false;
         this.wingDeployAmount = 0.0;
       } else if (changed) {
@@ -1318,7 +1439,7 @@ export class ExdreamDriverModel {
   public addSpinImpulse(vel: number): void {
     this.spinVelocity = THREE.MathUtils.clamp(this.spinVelocity + vel, -34, 34);
     if (this.capsemLoaded) {
-      this.exdreamCapsem.addSpinImpulse(vel * 0.95);
+      this.mountedCapsem.addSpinImpulse(vel * 0.95);
     }
   }
 
@@ -1326,7 +1447,7 @@ export class ExdreamDriverModel {
     this.turbineGroup.rotation.z += deltaRad;
     this.manualDragGlow = Math.min(1.0, this.manualDragGlow + Math.abs(deltaRad) * 1.4);
     if (this.capsemLoaded) {
-      this.exdreamCapsem.applyManualDragDelta(deltaRad);
+      this.mountedCapsem.applyManualDragDelta(deltaRad);
     }
   }
 
@@ -1351,13 +1472,14 @@ export class ExdreamDriverModel {
     rainbowLed: boolean
   ): void {
     if (!this.group.visible) return;
+    this.syncFinishForPhase(phase);
     this.elapsed += dt;
     this.wingActuatePulse = Math.max(0, this.wingActuatePulse - dt * 3.4);
     this.manualDragGlow = Math.max(0, this.manualDragGlow - dt * 2.2);
 
     // 1. Graceful arc-docking animation for the 3D Exdream Capsem into the central socket
     if (this.capsemLoaded) {
-      this.exdreamCapsem.group.visible = true;
+      this.mountedCapsem.group.visible = true;
       this.capsemInsertAnim = Math.min(1.0, this.capsemInsertAnim + dt * 1.65);
       const t = this.capsemInsertAnim;
       const easeOut = 1 - Math.pow(1 - t, 3);
@@ -1372,7 +1494,7 @@ export class ExdreamDriverModel {
     } else {
       this.capsemInsertAnim = Math.max(0.0, this.capsemInsertAnim - dt * 3.2);
       if (this.capsemInsertAnim < 0.02) {
-        this.exdreamCapsem.group.visible = false;
+        this.mountedCapsem.group.visible = false;
         this.capsemMountGroup.position.set(0, 0, 0.48);
         this.capsemMountGroup.scale.setScalar(1);
         this.capsemMountGroup.rotation.set(0, 0, 0);
@@ -1433,7 +1555,7 @@ export class ExdreamDriverModel {
     this.spinVelocity *= Math.exp(-dt * 2.6);
     if (Math.abs(this.spinVelocity) < 0.02) this.spinVelocity = 0;
 
-    this.exdreamCapsem.update(dt, this.capsemLoaded ? idleSpin * 0.35 : 0);
+    this.mountedCapsem.update(dt, this.capsemLoaded ? idleSpin * 0.35 : 0);
 
     // 4. Phase-aware bloom-safe illumination (matches official Bandai photo!)
     const audioBoost = audio.overall * 0.5 + audio.bass * 0.35;
@@ -1580,13 +1702,14 @@ export class ExdreamDriverModel {
     // Keep front coreLight gentle when Capsem is loaded so it never overexposes the pixel-art dome!
     this.coreLight.color.copy(activeColor);
     this.coreLight.intensity = this.capsemLoaded ? 0.14 + audioBeat * 0.12 : Math.min(0.85, 0.25 + coreGlow * 0.7);
+    if (this.agentFinishApplied) this.coreLight.intensity *= 0.16;
 
     // Docked Exdream Capsem gentle glow synced to spin + audio rhythm (bloom-safe so pixel art stays razor-sharp!)
     if (this.capsemLoaded) {
       const seatLit = THREE.MathUtils.smoothstep(this.capsemInsertAnim, 0.35, 0.95);
       const rhythmicCapsemGlow =
         0.18 + seatLit * (capsemGlow * 0.52 + audioBeat * 0.38 + spinActivity * 0.3);
-      this.exdreamCapsem.setGlow(
+      this.mountedCapsem.setGlow(
         rhythmicCapsemGlow,
         phase === 'transformed' || phase === 'super_finisher_ready' || phase === 'finisher_ready'
           ? activeColor
@@ -1594,12 +1717,14 @@ export class ExdreamDriverModel {
       );
     }
 
-    // Chest strap glows vivid crimson-coral red in transformed mode (matching DriverModel translucent light-pipe feel!)
+    // Agent & transformed Heart of Impact keep the pearl strap even during the rainbow super-finisher.
     if (strapLit > 0.02) {
-      const strapCol = phase === 'super_finisher_ready' ? activeColor : this.crimsonStrapColor;
+      const strapCol = this.agentFinishApplied
+        ? this.baseStrapColor
+        : phase === 'super_finisher_ready' ? activeColor : this.crimsonStrapColor;
       this.matStrap.color.copy(strapCol).lerp(this.baseStrapColor, 0.22);
       this.matStrap.emissive.copy(strapCol);
-      this.matStrap.emissiveIntensity = Math.min(0.88, strapLit * 0.85);
+      this.matStrap.emissiveIntensity = Math.min(0.88, strapLit * (this.agentFinishApplied ? 0.22 : 0.85));
       this.matStrap.opacity = THREE.MathUtils.clamp(0.64 + strapLit * 0.2, 0.58, 0.86);
     } else {
       this.matStrap.color.setHex(0xe2eaf4);

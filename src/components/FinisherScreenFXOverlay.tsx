@@ -56,10 +56,40 @@ interface EmberSpark {
   phase: number;
 }
 
-interface MagmaCrack {
+interface MagmaCrackBranch {
   points: { x: number; y: number }[];
   width: number;
+  startFrac: number; // fraction along parent crack when branch ignites
+}
+
+interface MagmaCrack {
+  points: { x: number; y: number }[];
+  branches: MagmaCrackBranch[];
+  width: number;
   appearAt: number;
+  heatPhase: number;
+}
+
+interface VolcanicEmber {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  phase: number;
+  temp: number;
+  isAsh: boolean;
+}
+
+interface DreamBokehOrb {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  color: string;
+  phase: number;
+  isRimOnly: boolean;
 }
 
 interface ActiveFinisherState {
@@ -80,48 +110,213 @@ interface ActiveFinisherState {
   dissolveParticles: DissolveParticle[];
   sparks: EmberSpark[];
   magmaCracks: MagmaCrack[];
+  volcanicEmbers: VolcanicEmber[];
+  dreamBokeh: DreamBokehOrb[];
+}
+
+/** Generates organically jagged fracture path via recursive midpoint displacement (no rigid straight lines!) */
+function subdivideFractalCrack(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  depth: number,
+  roughness: number
+): { x: number; y: number }[] {
+  let pts: { x: number; y: number }[] = [
+    { x: x0, y: y0 },
+    { x: x1, y: y1 },
+  ];
+  let amp = Math.hypot(x1 - x0, y1 - y0) * roughness;
+  for (let d = 0; d < depth; d++) {
+    const next: { x: number; y: number }[] = [pts[0]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const offset = (Math.random() - 0.5) * amp;
+      next.push({
+        x: (a.x + b.x) * 0.5 + nx * offset,
+        y: (a.y + b.y) * 0.5 + ny * offset,
+      });
+      next.push(b);
+    }
+    pts = next;
+    amp *= 0.54;
+  }
+  return pts;
 }
 
 function buildCatastromCracks(vw: number, vh: number, isSuper: boolean): MagmaCrack[] {
-  const count = isSuper ? 12 : 8;
+  const count = isSuper ? 10 : 7;
   const cracks: MagmaCrack[] = [];
   const cx = vw * 0.5;
-  const cy = vh * 0.48;
+  const cy = vh * 0.5;
+
+  // Concentrate primary tectonic fractures near corners & bottom/side flanks so center belt stays dramatic
   for (let i = 0; i < count; i++) {
     const edge = i % 4;
     let sx = 0;
     let sy = 0;
     if (edge === 0) {
-      sx = (0.1 + Math.random() * 0.8) * vw;
-      sy = 0;
+      sx = (0.08 + Math.random() * 0.84) * vw;
+      sy = vh + 6;
     } else if (edge === 1) {
-      sx = vw;
-      sy = (0.1 + Math.random() * 0.8) * vh;
+      sx = -6;
+      sy = (0.14 + Math.random() * 0.78) * vh;
     } else if (edge === 2) {
-      sx = (0.1 + Math.random() * 0.8) * vw;
-      sy = vh;
+      sx = vw + 6;
+      sy = (0.14 + Math.random() * 0.78) * vh;
     } else {
-      sx = 0;
-      sy = (0.1 + Math.random() * 0.8) * vh;
+      sx = (0.1 + Math.random() * 0.8) * vw;
+      sy = -6;
     }
-    const pts: { x: number; y: number }[] = [{ x: sx, y: sy }];
-    const steps = 6;
-    const reach = 0.28 + Math.random() * 0.24;
-    for (let s = 1; s <= steps; s++) {
-      const t = (s / steps) * reach;
-      const jitter = (1 - s / steps) * 28;
-      pts.push({
-        x: sx + (cx - sx) * t + (Math.random() - 0.5) * jitter,
-        y: sy + (cy - sy) * t + (Math.random() - 0.5) * jitter,
+
+    const reach = 0.24 + Math.random() * 0.2;
+    const ex = sx + (cx - sx) * reach + (Math.random() - 0.5) * vw * 0.1;
+    const ey = sy + (cy - sy) * reach + (Math.random() - 0.5) * vh * 0.1;
+    // 4 recursion levels => 17 organic jagged vertices per primary tectonic crack
+    const mainPts = subdivideFractalCrack(sx, sy, ex, ey, 4, 0.24);
+
+    // Fork 2-3 natural capillary sub-cracks branching off mid-fissure
+    const branches: MagmaCrackBranch[] = [];
+    const branchCount = 2 + (Math.random() > 0.45 ? 1 : 0);
+    for (let b = 0; b < branchCount; b++) {
+      const startFrac = 0.22 + b * 0.24 + Math.random() * 0.12;
+      const idx = Math.min(mainPts.length - 2, Math.max(1, Math.floor(mainPts.length * startFrac)));
+      const origin = mainPts[idx];
+      const nextPt = mainPts[idx + 1];
+      const baseAngle = Math.atan2(nextPt.y - origin.y, nextPt.x - origin.x);
+      const forkAngle = baseAngle + (b % 2 === 0 ? 1 : -1) * (0.42 + Math.random() * 0.55);
+      const branchLen = Math.min(vw, vh) * (0.075 + Math.random() * 0.085);
+      const bx = origin.x + Math.cos(forkAngle) * branchLen;
+      const by = origin.y + Math.sin(forkAngle) * branchLen;
+      branches.push({
+        points: subdivideFractalCrack(origin.x, origin.y, bx, by, 3, 0.28),
+        width: 1.1 + Math.random() * 1.1,
+        startFrac,
       });
     }
+
     cracks.push({
-      points: pts,
-      width: 1.8 + Math.random() * 2.2,
-      appearAt: 0.35 + i * 0.08,
+      points: mainPts,
+      branches,
+      width: 2.6 + Math.random() * 2.4,
+      appearAt: 0.12 + i * 0.065,
+      heatPhase: Math.random() * Math.PI * 2,
     });
   }
   return cracks;
+}
+
+function buildVolcanicEmbers(vw: number, vh: number, isSuper: boolean): VolcanicEmber[] {
+  const count = isSuper ? 68 : 44;
+  const embers: VolcanicEmber[] = [];
+  for (let i = 0; i < count; i++) {
+    embers.push({
+      x: Math.random() * vw,
+      y: vh * (0.35 + Math.random() * 0.72),
+      vx: (Math.random() - 0.5) * 34,
+      vy: -(48 + Math.random() * 125),
+      size: 1.6 + Math.random() * 3.8,
+      phase: Math.random() * Math.PI * 2,
+      temp: 0.55 + Math.random() * 0.45,
+      isAsh: Math.random() > 0.72,
+    });
+  }
+  return embers;
+}
+
+const EXDREAM_BOKEH_PALETTE = ['#ffe68c', '#62fff4', '#ff7ed4', '#9e88ff', '#fff6d8'];
+
+function buildExdreamBokeh(vw: number, vh: number, isSuper: boolean): DreamBokehOrb[] {
+  const count = isSuper ? 44 : 30;
+  const orbs: DreamBokehOrb[] = [];
+  for (let i = 0; i < count; i++) {
+    // Keep bokeh biased gently toward the outer perimeter so the central belt & ZZZ stay unobstructed
+    const onSide = Math.random() > 0.32;
+    const x = onSide
+      ? Math.random() > 0.5
+        ? Math.random() * vw * 0.28
+        : vw * (0.72 + Math.random() * 0.28)
+      : Math.random() * vw;
+    orbs.push({
+      x,
+      y: Math.random() * vh,
+      vx: (Math.random() - 0.5) * 18,
+      vy: -(16 + Math.random() * 44),
+      radius: 5 + Math.random() * 19,
+      color: EXDREAM_BOKEH_PALETTE[i % EXDREAM_BOKEH_PALETTE.length],
+      phase: Math.random() * Math.PI * 2,
+      isRimOnly: Math.random() > 0.45,
+    });
+  }
+  return orbs;
+}
+
+/** Draws a tapered fractured volcanic fissure with charred basalt trench + multi-layer blackbody magma core */
+function drawTaperedMagmaFissure(
+  ctx: CanvasRenderingContext2D,
+  pts: { x: number; y: number }[],
+  drawCount: number,
+  baseWidth: number,
+  heatPulse: number,
+  alpha: number
+): void {
+  if (drawCount < 2) return;
+  const totalSegs = Math.max(1, pts.length - 1);
+  const segCount = drawCount - 1;
+  const bands = 4;
+  const step = Math.max(1, Math.ceil(totalSegs / bands));
+
+  for (let start = 0; start < segCount; start += step) {
+    const end = Math.min(segCount, start + step);
+    const midFrac = (start + end) * 0.5 / totalSegs;
+    const taper = Math.max(0.16, 1 - midFrac * 0.84);
+    const tipCool = Math.max(0.28, 1 - midFrac * 0.52);
+
+    ctx.beginPath();
+    ctx.moveTo(pts[start].x, pts[start].y);
+    for (let i = start + 1; i <= end; i++) {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+
+    // Pass 1: Dark charred obsidian crust shadow trench (gives physical basalt rock depth)
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = `rgba(11, 4, 3, ${(0.86 * alpha).toFixed(3)})`;
+    ctx.lineWidth = baseWidth * taper * 2.6;
+    ctx.stroke();
+    ctx.restore();
+
+    // Pass 2-4: Multi-temperature blackbody molten lava glow inside the fissure
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // Outer deep crimson thermal bleed
+    ctx.strokeStyle = `rgba(218, 24, 4, ${(0.34 * heatPulse * tipCool * alpha).toFixed(3)})`;
+    ctx.lineWidth = baseWidth * taper * 4.3;
+    ctx.stroke();
+    // Viscous glowing vermilion-orange lava seam
+    ctx.strokeStyle = `rgba(255, 76, 8, ${(0.8 * heatPulse * tipCool * alpha).toFixed(3)})`;
+    ctx.lineWidth = baseWidth * taper * 1.48;
+    ctx.stroke();
+    // Blazing incandescent white-gold pressure filament
+    if (midFrac < 0.78) {
+      const coreAlpha = (1 - midFrac / 0.78) * 0.94 * heatPulse * alpha;
+      ctx.strokeStyle = `rgba(255, 238, 158, ${coreAlpha.toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.8, baseWidth * taper * 0.48);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 }
 
 const RAINBOW_COLORS = ['#ff3868', '#ff9824', '#ffe830', '#38f088', '#30e8ff', '#6c68ff', '#e050ff'];
@@ -173,10 +368,12 @@ function buildZeztzGlyphLayers(
   vw: number,
   vh: number
 ): GlyphLayer[] {
-  const frameW = Math.min(vw * 0.88, 920);
-  const frameH = frameW * (440 / 1024);
+  const aspect = 440 / 1024;
+  const maxWByHeight = (vh * 0.68) / aspect;
+  const frameW = Math.min(vw * 0.88, maxWByHeight, 920);
+  const frameH = frameW * aspect;
   const frameX = (vw - frameW) * 0.5;
-  const frameY = vh * 0.48 - frameH * 0.5;
+  const frameY = vh * 0.46 - frameH * 0.5;
 
   const zConfigs = [
     { cx: 256 / 1024, cy: 244 / 440, sx: 1.02, sy: 0.96, rot: -0.075, color: isRainbow ? '#ff3868' : primaryColor },
@@ -317,8 +514,9 @@ export const FinisherScreenFXOverlay = forwardRef<FinisherScreenFXHandle>((_, re
       lastFrameRef.current = now;
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
+      // Use canvas's own logical CSS box so CSS 90° forced-landscape never stretches the backing buffer!
+      const vw = canvas.clientWidth || window.innerWidth;
+      const vh = canvas.clientHeight || window.innerHeight;
       if (canvas.width !== Math.round(vw * dpr) || canvas.height !== Math.round(vh * dpr)) {
         canvas.width = Math.round(vw * dpr);
         canvas.height = Math.round(vh * dpr);
@@ -404,42 +602,103 @@ export const FinisherScreenFXOverlay = forwardRef<FinisherScreenFXHandle>((_, re
       const tailFade = remainingToEnd < 0.4 ? Math.max(0, remainingToEnd / 0.4) : 1;
 
       if (st.archetype === 'zeztz_catastrom' && tailFade > 0.01) {
-        // Volcanic crimson-black scorch vignette + glowing magma screen cracks radiating inward
+        // 1. Pyroclastic smoke vignette + molten caldera furnace under-glow rising from screen base
         const vigEnv = Math.min(1, st.elapsed / 0.45) * tailFade;
+        const heatBreath = 0.78 + 0.22 * Math.sin(st.elapsed * 7.2) + audio.bass * 0.32;
+
         ctx.save();
         ctx.globalCompositeOperation = 'source-over';
-        const vig = ctx.createRadialGradient(vw * 0.5, cy, Math.min(vw, vh) * 0.22, vw * 0.5, cy, Math.max(vw, vh) * 0.72);
+        const vig = ctx.createRadialGradient(
+          vw * 0.5,
+          cy,
+          Math.min(vw, vh) * 0.24,
+          vw * 0.5,
+          cy,
+          Math.max(vw, vh) * 0.76
+        );
         vig.addColorStop(0, 'rgba(0,0,0,0)');
-        vig.addColorStop(0.68, `rgba(110,12,8,${(vigEnv * 0.22).toFixed(3)})`);
-        vig.addColorStop(1, `rgba(45,4,4,${(vigEnv * 0.56).toFixed(3)})`);
+        vig.addColorStop(0.62, `rgba(28,6,4,${(vigEnv * 0.24).toFixed(3)})`);
+        vig.addColorStop(1, `rgba(12,3,3,${(vigEnv * 0.64).toFixed(3)})`);
         ctx.fillStyle = vig;
         ctx.fillRect(0, 0, vw, vh);
+
+        // Rising incandescent caldera heat-haze from bottom edge
+        ctx.globalCompositeOperation = 'lighter';
+        const baseGlow = ctx.createLinearGradient(0, vh, 0, vh * 0.52);
+        baseGlow.addColorStop(0, `rgba(255, 68, 8, ${(0.28 * vigEnv * heatBreath).toFixed(3)})`);
+        baseGlow.addColorStop(0.35, `rgba(185, 22, 4, ${(0.14 * vigEnv * heatBreath).toFixed(3)})`);
+        baseGlow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = baseGlow;
+        ctx.fillRect(0, vh * 0.52, vw, vh * 0.48);
         ctx.restore();
 
-        const crackPulse = 0.65 + 0.35 * Math.sin(st.elapsed * 9) + audio.bass * 0.35;
+        // 2. Organic branching volcanic crust fissures with charred basalt bevels & blackbody magma seams
         for (const cr of st.magmaCracks) {
           if (st.elapsed < cr.appearAt) continue;
-          const grow = Math.min(1, (st.elapsed - cr.appearAt) / 0.28);
+          const grow = Math.min(1, (st.elapsed - cr.appearAt) / 0.34);
           const drawCount = Math.max(2, Math.ceil(cr.points.length * grow));
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(cr.points[0].x, cr.points[0].y);
-          for (let p = 1; p < drawCount; p++) {
-            ctx.lineTo(cr.points[p].x, cr.points[p].y);
-          }
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.strokeStyle = rgbaStr('#ff2814', 0.52 * crackPulse * tailFade);
-          ctx.lineWidth = cr.width * 3.1;
-          ctx.shadowColor = '#ff3810';
-          ctx.shadowBlur = 16;
-          ctx.stroke();
+          const crackPulse =
+            0.76 + 0.24 * Math.sin(st.elapsed * 8.4 + cr.heatPhase) + audio.bass * 0.34;
+          drawTaperedMagmaFissure(ctx, cr.points, drawCount, cr.width, crackPulse, tailFade);
 
-          ctx.strokeStyle = rgbaStr('#ffd66b', 0.85 * crackPulse * tailFade);
-          ctx.lineWidth = cr.width * 0.85;
-          ctx.shadowBlur = 6;
-          ctx.stroke();
-          ctx.restore();
+          for (const br of cr.branches) {
+            if (grow < br.startFrac) continue;
+            const brGrow = Math.min(1, (grow - br.startFrac) / Math.max(0.18, 1 - br.startFrac));
+            const brDrawCount = Math.max(2, Math.ceil(br.points.length * brGrow));
+            drawTaperedMagmaFissure(
+              ctx,
+              br.points,
+              brDrawCount,
+              br.width,
+              crackPulse * 0.9,
+              tailFade * 0.92
+            );
+          }
+        }
+
+        // 3. Swirling convective volcanic embers & charred glowing cinder flakes
+        for (const em of st.volcanicEmbers) {
+          em.x += (em.vx + Math.sin(st.elapsed * 3.2 + em.phase) * 28) * dt;
+          em.y += em.vy * dt;
+          if (em.y < -20) {
+            em.y = vh + 12 + Math.random() * 40;
+            em.x = Math.random() * vw;
+          }
+          if (em.x < -20) em.x = vw + 16;
+          if (em.x > vw + 20) em.x = -16;
+
+          const flick = 0.62 + 0.38 * Math.sin(st.elapsed * 15 + em.phase * 3);
+          const a = tailFade * vigEnv * flick;
+          if (a <= 0.02) continue;
+
+          if (em.isAsh) {
+            // Fluttering dark charred volcanic cinder with smoldering ember rim
+            ctx.save();
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.translate(em.x, em.y);
+            ctx.rotate(st.elapsed * 2.4 + em.phase);
+            const s = em.size * 1.45;
+            ctx.fillStyle = `rgba(22, 10, 8, ${(a * 0.85).toFixed(3)})`;
+            ctx.strokeStyle = `rgba(255, 88, 16, ${(a * 0.72).toFixed(3)})`;
+            ctx.lineWidth = 0.9;
+            ctx.fillRect(-s * 0.5, -s * 0.32, s, s * 0.64);
+            ctx.strokeRect(-s * 0.5, -s * 0.32, s, s * 0.64);
+            ctx.restore();
+          } else {
+            // Incandescent streaking volcanic spark
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            const glowR = em.size * 2.8;
+            const eg = ctx.createRadialGradient(em.x, em.y, 0, em.x, em.y, glowR);
+            eg.addColorStop(0, `rgba(255, 246, 195, ${(a * 0.95).toFixed(3)})`);
+            eg.addColorStop(0.36, `rgba(255, 118, 18, ${(a * 0.72).toFixed(3)})`);
+            eg.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = eg;
+            ctx.beginPath();
+            ctx.arc(em.x, em.y, glowR, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
         }
       } else if (st.archetype === 'zeztz_orderm' && tailFade > 0.01) {
         // Ice-blue holographic order lattice + precision scan sweep + corner tactical brackets
@@ -491,25 +750,213 @@ export const FinisherScreenFXOverlay = forwardRef<FinisherScreenFXHandle>((_, re
         }
         ctx.restore();
       } else if (st.archetype === 'zeztz_exdream' && tailFade > 0.01) {
-        // Soft corner dreamlight rainbow halo blooms (no central starburst)
+        // Soft celestial Ex-Dream optical dreamscape: corner rainbow halos + silk aurora ribbons + peripheral lens refraction + circular bokeh (no central starburst!)
         const dreamEnv = Math.min(1, st.elapsed / 0.45) * tailFade;
-        const pulse = 0.72 + 0.28 * Math.sin(st.elapsed * 5.2) + audio.overall * 0.25;
+        const pulse = 0.74 + 0.26 * Math.sin(st.elapsed * 4.6) + audio.overall * 0.26;
 
+        // 1. Corner champagne-gold / opal-cyan / pearl-rose dreamlight halos
         const cornerPts = [
-          [0, 0, '#ffe878'],
-          [vw, 0, '#48fff0'],
-          [0, vh, '#ff64c8'],
-          [vw, vh, '#ffe878'],
+          [0, 0, '#ffe88a'],
+          [vw, 0, '#52fff2'],
+          [0, vh, '#ff72ce'],
+          [vw, vh, '#ffe88a'],
         ] as const;
-        const cRad = Math.min(vw, vh) * 0.42;
+        const cRad = Math.min(vw, vh) * 0.48;
         for (const [gx, gy, gcol] of cornerPts) {
           const cg = ctx.createRadialGradient(gx, gy, 0, gx, gy, cRad);
-          cg.addColorStop(0, rgbaStr(gcol, 0.22 * dreamEnv * pulse));
-          cg.addColorStop(0.5, rgbaStr(gcol, 0.06 * dreamEnv));
+          cg.addColorStop(0, rgbaStr(gcol, 0.26 * dreamEnv * pulse));
+          cg.addColorStop(0.5, rgbaStr(gcol, 0.08 * dreamEnv));
           cg.addColorStop(1, 'rgba(0,0,0,0)');
           ctx.fillStyle = cg;
           ctx.fillRect(0, 0, vw, vh);
         }
+
+        // 2. Flowing silk iridescent aurora waves along top & bottom margins
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const ribbonConfigs = [
+          { yBase: vh * 0.11, amp: vh * 0.055, speed: 1.35, phase: 0.0, w: 34, a: 0.24 },
+          { yBase: vh * 0.16, amp: vh * 0.04, speed: -1.1, phase: 1.8, w: 18, a: 0.2 },
+          { yBase: vh * 0.89, amp: vh * 0.055, speed: -1.25, phase: 2.6, w: 34, a: 0.24 },
+          { yBase: vh * 0.84, amp: vh * 0.04, speed: 1.05, phase: 4.1, w: 18, a: 0.18 },
+        ];
+        for (const rb of ribbonConfigs) {
+          const grad = ctx.createLinearGradient(0, rb.yBase, vw, rb.yBase);
+          const shift = (st.elapsed * 0.16 + rb.phase * 0.1) % 1;
+          grad.addColorStop(0, 'rgba(0,0,0,0)');
+          grad.addColorStop(0.18, rgbaStr('#ffe88a', rb.a * dreamEnv * pulse));
+          grad.addColorStop(0.45 + 0.1 * Math.sin(shift * 6.28), rgbaStr('#58fff4', rb.a * 1.15 * dreamEnv * pulse));
+          grad.addColorStop(0.75, rgbaStr('#d484ff', rb.a * dreamEnv * pulse));
+          grad.addColorStop(1, 'rgba(0,0,0,0)');
+
+          ctx.beginPath();
+          const segs = 28;
+          for (let s = 0; s <= segs; s++) {
+            const u = s / segs;
+            const x = u * vw;
+            const y =
+              rb.yBase +
+              Math.sin(u * Math.PI * 2.2 + st.elapsed * rb.speed + rb.phase) * rb.amp +
+              Math.cos(u * Math.PI * 4.4 - st.elapsed * rb.speed * 0.7) * (rb.amp * 0.35);
+            if (s === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = rb.w;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+
+          // Crisp luminous champagne-white filament core along silk aurora wave
+          ctx.strokeStyle = `rgba(255, 250, 224, ${(rb.a * 0.75 * dreamEnv * pulse).toFixed(3)})`;
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+        }
+
+        // 3. Delicate optical camera lens prism refraction arcs framing left & right flanks
+        const arcR = Math.min(vw, vh) * 0.62;
+        const arcAlpha = 0.22 * dreamEnv * pulse;
+        for (const side of [-1, 1] as const) {
+          const cxArc = vw * 0.5 + side * vw * 0.08;
+          const startA = side < 0 ? Math.PI * 0.78 : -Math.PI * 0.22;
+          const endA = side < 0 ? Math.PI * 1.22 : Math.PI * 0.22;
+
+          // Subtle RGB chromatic split across 3 offset lens arcs
+          const splits = [
+            { dr: -6, col: '#ffe880', w: 5.5, mul: 0.75 },
+            { dr: 0, col: '#58fff4', w: 3.5, mul: 1.0 },
+            { dr: 6, col: '#ff74d2', w: 4.5, mul: 0.75 },
+          ];
+          for (const sp of splits) {
+            ctx.beginPath();
+            ctx.arc(cxArc, cy, arcR + sp.dr, startA, endA);
+            ctx.strokeStyle = rgbaStr(sp.col, arcAlpha * sp.mul);
+            ctx.lineWidth = sp.w;
+            ctx.stroke();
+          }
+        }
+
+        // 4. Dreamy floating circular cinema bokeh orbs (soft optical discs, zero spiky stars)
+        for (const orb of st.dreamBokeh) {
+          orb.x += (orb.vx + Math.sin(st.elapsed * 1.6 + orb.phase) * 14) * dt;
+          orb.y += orb.vy * dt;
+          if (orb.y < -orb.radius * 2) {
+            orb.y = vh + orb.radius * 2;
+            orb.x = Math.random() * vw;
+          }
+          if (orb.x < -orb.radius * 2) orb.x = vw + orb.radius * 2;
+          if (orb.x > vw + orb.radius * 2) orb.x = -orb.radius * 2;
+
+          const shimmer = 0.55 + 0.45 * Math.sin(st.elapsed * 3.8 + orb.phase * 2.5);
+          const a = dreamEnv * shimmer * 0.55;
+          if (a <= 0.015) continue;
+
+          if (orb.isRimOnly) {
+            const bg = ctx.createRadialGradient(orb.x, orb.y, orb.radius * 0.55, orb.x, orb.y, orb.radius);
+            bg.addColorStop(0, rgbaStr(orb.color, a * 0.14));
+            bg.addColorStop(0.76, rgbaStr(orb.color, a * 0.52));
+            bg.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = bg;
+            ctx.beginPath();
+            ctx.arc(orb.x, orb.y, orb.radius, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            const bg = ctx.createRadialGradient(orb.x, orb.y, 0, orb.x, orb.y, orb.radius);
+            bg.addColorStop(0, `rgba(255,253,242,${(a * 0.72).toFixed(3)})`);
+            bg.addColorStop(0.45, rgbaStr(orb.color, a * 0.42));
+            bg.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = bg;
+            ctx.beginPath();
+            ctx.arc(orb.x, orb.y, orb.radius, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      } else if (st.archetype === 'zeztz_plasma' && tailFade > 0.01) {
+        // High-voltage golden plasma peripheral arcs & flickering ozone glow
+        const pEnv = Math.min(1, st.elapsed / 0.35) * tailFade;
+        const strobe = 0.65 + 0.35 * Math.sin(st.elapsed * 38.0);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const arcCount = st.isSuper ? 10 : 6;
+        for (let i = 0; i < arcCount; i++) {
+          const side = i % 4;
+          let sx = side === 1 ? vw : side === 3 ? 0 : ((i * 0.27 + 0.12) % 0.8 + 0.1) * vw;
+          let sy = side === 0 ? 0 : side === 2 ? vh : ((i * 0.31 + 0.15) % 0.7 + 0.15) * vh;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          const tx = vw * 0.5 + (sx - vw * 0.5) * 0.58;
+          const ty = cy + (sy - cy) * 0.58;
+          for (let s = 1; s <= 5; s++) {
+            const u = s / 5;
+            const j = Math.sin(st.elapsed * 42 + i * 7.3 + s * 4.1) * 22;
+            ctx.lineTo(sx + (tx - sx) * u + j, sy + (ty - sy) * u - j * 0.6);
+          }
+          ctx.strokeStyle = rgbaStr('#ffe048', 0.48 * pEnv * strobe);
+          ctx.lineWidth = 3.2;
+          ctx.shadowColor = '#ffae18';
+          ctx.shadowBlur = 12;
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(255,255,240,${(0.75 * pEnv * strobe).toFixed(3)})`;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (st.archetype === 'zeztz_physicam' && tailFade > 0.01) {
+        // Crimson kinetic peripheral speed lines radiating from screen edges
+        const kEnv = Math.min(1, st.elapsed / 0.32) * tailFade;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const lines = st.isSuper ? 26 : 18;
+        const maxR = Math.hypot(vw, vh) * 0.56;
+        for (let i = 0; i < lines; i++) {
+          const ang = (i / lines) * Math.PI * 2 + Math.sin(i * 12.7) * 0.08;
+          const innerR = maxR * (0.58 + 0.12 * Math.sin(st.elapsed * 14 + i * 2.1));
+          ctx.beginPath();
+          ctx.moveTo(vw * 0.5 + Math.cos(ang) * innerR, cy + Math.sin(ang) * innerR);
+          ctx.lineTo(vw * 0.5 + Math.cos(ang) * maxR, cy + Math.sin(ang) * maxR);
+          ctx.strokeStyle = rgbaStr(i % 2 === 0 ? st.primaryColor : st.accentColor, 0.34 * kEnv);
+          ctx.lineWidth = i % 3 === 0 ? 3.2 : 1.6;
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (st.archetype === 'zeztz_technolom' && tailFade > 0.01) {
+        // Cyan fluid-tech edge telemetry rails & flowing scan pulse
+        const tEnv = Math.min(1, st.elapsed / 0.35) * tailFade;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const railX = 24;
+        ctx.strokeStyle = rgbaStr(st.primaryColor, 0.42 * tEnv);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(railX, vh * 0.18);
+        ctx.lineTo(railX, vh * 0.82);
+        ctx.moveTo(vw - railX, vh * 0.18);
+        ctx.lineTo(vw - railX, vh * 0.82);
+        ctx.stroke();
+        const scanPos = vh * (0.18 + ((st.elapsed * 0.75) % 0.64));
+        ctx.fillStyle = rgbaStr(st.accentColor, 0.75 * tEnv);
+        ctx.fillRect(railX - 4, scanPos - 10, 8, 20);
+        ctx.fillRect(vw - railX - 4, vh - scanPos - 10, 8, 20);
+        ctx.restore();
+      } else if ((st.archetype === 'zeztz_esprim' || st.archetype === 'zeztz_paradigm' || st.archetype === 'nox_shadow') && tailFade > 0.01) {
+        // Subtle thematic edge vignette & harmonic/gravitational/abyssal rim glow
+        const eEnv = Math.min(1, st.elapsed / 0.4) * tailFade;
+        const pulse = 0.75 + 0.25 * Math.sin(st.elapsed * 5.5) + audio.bass * 0.25;
+        ctx.save();
+        ctx.globalCompositeOperation = st.archetype === 'nox_shadow' ? 'source-over' : 'lighter';
+        const vig = ctx.createRadialGradient(vw * 0.5, cy, Math.min(vw, vh) * 0.28, vw * 0.5, cy, Math.max(vw, vh) * 0.74);
+        vig.addColorStop(0, 'rgba(0,0,0,0)');
+        vig.addColorStop(
+          0.74,
+          rgbaStr(st.primaryColor, (st.archetype === 'nox_shadow' ? 0.18 : 0.12) * eEnv * pulse)
+        );
+        vig.addColorStop(
+          1,
+          rgbaStr(st.archetype === 'nox_shadow' ? '#160424' : st.accentColor, (st.archetype === 'nox_shadow' ? 0.56 : 0.28) * eEnv * pulse)
+        );
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, vw, vh);
+        ctx.restore();
       }
 
       // ----------------------------------------------------------------------
@@ -591,26 +1038,10 @@ export const FinisherScreenFXOverlay = forwardRef<FinisherScreenFXHandle>((_, re
           ctx.fill();
         }
 
-        if (solidDissolveFade > 0.01) {
-          const popNorm = Math.min(1, localAge / 0.17);
-          const popEase = 1 - Math.pow(1 - popNorm, 3);
-          const scale = (1.34 - 0.34 * popEase) * (1 + audio.bass * 0.048);
-          const dissolveLiftY = isDissolving ? -dissolveNorm * 24 : 0;
-          const jx = !isDissolving ? (Math.random() - 0.5) * audio.bass * 3.4 : 0;
-          const jy = !isDissolving ? (Math.random() - 0.5) * audio.bass * 3.4 : 0;
-
-          const gcx = g.drawRect.x + g.drawRect.w * 0.5;
-          const gcy = g.drawRect.y + g.drawRect.h * 0.5;
-
-          // Single crisp pass in source-over so colored Z strokes stay sharp & never blow out to pure white!
-          ctx.save();
-          ctx.globalCompositeOperation = 'source-over';
-          ctx.globalAlpha = popEase * solidDissolveFade * 0.92;
-          ctx.translate(gcx + jx, gcy + jy + dissolveLiftY);
-          ctx.scale(scale, scale);
-          ctx.drawImage(g.canvas, -g.drawRect.w * 0.5, -g.drawRect.h * 0.5, g.drawRect.w, g.drawRect.h);
-          ctx.restore();
-        }
+        // Solid ZZZ body is now rendered in 3D WebGL with HDR GLSL plasma, RGB chromatic aberration,
+        // shockwaves & fBm burn-away dissolution (ZzzFinisherFX.ts). Keep this 2D layer dedicated to
+        // peripheral screen cracks, speed lines, bokeh, ignition flashes, and fine stardust particles
+        // to avoid double-ghosting or whiteout!
 
         // Subtle sparkling ember dust around active blazing Zs
         if (!isDissolving && st.sparks.length < 140 && Math.random() < 0.5) {
@@ -736,8 +1167,9 @@ export const FinisherScreenFXOverlay = forwardRef<FinisherScreenFXHandle>((_, re
 
       const runId = ++runCounterRef.current;
       const archetype = resolveRiderVfxArchetype(capsem);
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
+      const canvas = canvasRef.current;
+      const vw = canvas?.clientWidth || window.innerWidth;
+      const vh = canvas?.clientHeight || window.innerHeight;
 
       const isRainbow = Boolean(capsem.rainbowLed || archetype === 'zeztz_exdream');
       const primaryColor = capsem.ledColor;
@@ -769,6 +1201,8 @@ export const FinisherScreenFXOverlay = forwardRef<FinisherScreenFXHandle>((_, re
         dissolveParticles: [],
         sparks: [],
         magmaCracks: archetype === 'zeztz_catastrom' ? buildCatastromCracks(vw, vh, isSuper) : [],
+        volcanicEmbers: archetype === 'zeztz_catastrom' ? buildVolcanicEmbers(vw, vh, isSuper) : [],
+        dreamBokeh: archetype === 'zeztz_exdream' ? buildExdreamBokeh(vw, vh, isSuper) : [],
       };
 
       ensureLoopRunning();

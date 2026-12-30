@@ -22,4 +22,4 @@ const manifest = {
 };
 
 fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-console.log(`[sync-sounds] Indexed ${files.length} authentic audio file(s) into public/sounds/manifest.json`);
+console.log(`[sync-sounds] Indexed ${files.length} audio file(s) into public/sounds/manifest.json`);

@@ -1,17 +1,20 @@
 import React, { useRef } from 'react';
 import { ArrowUpFromLine, ChevronsUp, Disc3, HandMetal, Sparkles } from 'lucide-react';
-import type { CapsemItem, DriverPhase } from '../types/driver';
+import type { CapsemItem, DriverPart, DriverPhase } from '../types/driver';
 import { haptics } from '../utils/haptics';
 import { clientToStagePoint } from '../utils/orientation';
 
 interface ControlPanelProps {
   isCompact: boolean;
   forcedLandscape?: boolean;
+  drawerOpen?: boolean;
+  hintsEnabled?: boolean;
   phase: DriverPhase;
   activeCapsem: CapsemItem | null;
   leverPressCount: number;
-  hoverPart: 'lever' | 'capsem' | 'release' | null;
+  hoverPart: DriverPart | null;
   onPressLever: () => void;
+  onPressTop: () => void;
   onSpinCapsem: () => void;
   onReleaseCapsem: () => void;
   onOpenDrawer: () => void;
@@ -47,16 +50,43 @@ const PHASE_LABEL: Record<DriverPhase, { title: string; stepHint: string }> = {
 export const ControlPanel: React.FC<ControlPanelProps> = ({
   isCompact,
   forcedLandscape = false,
+  drawerOpen = false,
+  hintsEnabled = true,
   phase,
   activeCapsem,
   leverPressCount,
   hoverPart,
   onPressLever,
+  onPressTop,
   onSpinCapsem,
   onReleaseCapsem,
   onOpenDrawer,
 }) => {
-  const info = PHASE_LABEL[phase];
+  const singleFinisher = activeCapsem && !activeCapsem.audio.superFinisherSfx;
+  const dualmare = activeCapsem?.modelType === 'dualmare';
+  const isNox = activeCapsem?.modelType === 'nox';
+  const isMidnight = activeCapsem?.id === 'midnight_shadow';
+  const topLabel = phase === 'inserted' ? '按胶囊顶部变身'
+    : `按压胶囊顶部 · ${leverPressCount}/3`;
+  const info = dualmare && phase === 'inserted'
+    ? { title: 'DUALMARE // 变身待机', stepHint: '腰带扳机已锁定 · 按胶囊顶部变身' }
+    : dualmare && phase === 'transformed'
+    ? { title: 'DUALMARE // 变身完了', stepHint: '按胶囊顶部三次发动必杀 · 长按模型顶部 3 秒发动能力技' }
+    : dualmare && phase === 'finisher_ready'
+      ? { title: `DUALMARE // 必杀待机 ${leverPressCount}/3`, stepHint: `再按胶囊顶部 ${3 - leverPressCount} 次发动必杀` }
+    : isNox && phase === 'inserted'
+      ? { title: 'NOX // 已装填 · 待旋转', stepHint: '① 拖动或点击驱动器旋转 180° 进入变身待机（无点按开关，全程旋转操控）' }
+    : isNox && phase === 'henshin_ready'
+      ? { title: 'NOX // 180° 变身待机', stepHint: isMidnight ? '② 继续旋转完成 360° 大旋转，双陀螺高速联动变身！' : '② 继续旋转完成 360° 大旋转，胶囊展开变身！' }
+    : isNox && phase === 'transformed'
+      ? { title: 'NOX // 变身完了', stepHint: `再次旋转驱动器 180° → 360° 发动必杀 ${activeCapsem.callouts.finisher}` }
+    : isNox && phase === 'finisher_ready'
+      ? { title: 'NOX // 180° 必杀待机', stepHint: `继续旋转完成 360° 大旋转，发动 ${activeCapsem.callouts.finisher}！` }
+    : singleFinisher && phase === 'transformed'
+    ? { title: 'NOX // 变身完了', stepHint: '旋转发动能力技 · 按顶部解锁键进入必杀待机' }
+    : singleFinisher && phase === 'finisher_ready'
+      ? { title: 'NOX // 必杀待机', stepHint: `旋转发动 ${activeCapsem.callouts.finisher}` }
+      : PHASE_LABEL[phase];
   const accent = activeCapsem?.ledColor ?? '#18d4c4';
   const isExdreamBelt = activeCapsem?.modelType === 'exdream';
   const strapLit = phase === 'transformed' || phase === 'finisher_ready' || phase === 'super_finisher_ready';
@@ -66,8 +96,16 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
   // Compact / Mobile / Tablet: Slim single-row unobstructed bottom thumb bar + swipe-up handle
   if (isCompact) {
-    const primaryLabel = !activeCapsem
+    const primaryLabel = dualmare ? topLabel : !activeCapsem
       ? '上滑选胶囊'
+      : isNox
+        ? phase === 'inserted'
+          ? '旋转 180° 待机'
+          : phase === 'henshin_ready'
+            ? '旋转 360° 变身!'
+            : phase === 'finisher_ready'
+              ? '旋转 360° 必杀!'
+              : '旋转 180° 必杀待机'
       : phase === 'inserted'
         ? '按压触发杆'
         : phase === 'henshin_ready'
@@ -85,6 +123,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       }
       if (!activeCapsem) {
         onOpenDrawer();
+      } else if (dualmare) {
+        onPressTop();
+      } else if (isNox) {
+        onSpinCapsem();
       } else if (phase === 'inserted') {
         onPressLever();
       } else {
@@ -121,7 +163,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
     return (
       <div
-        className="mobile-thumb-dock"
+        className={`mobile-thumb-dock ${drawerOpen ? 'hidden' : ''}`}
         onPointerDown={(e) => {
           startSwipeUpTrack(e.clientX, e.clientY);
         }}
@@ -141,16 +183,24 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           aria-label="上滑弹出胶囊库"
         >
           <span className="swipe-up-pill-bar" aria-hidden="true" />
-          <span className="swipe-up-hint-row">
-            <ChevronsUp size={14} className="swipe-up-chev" />
-            <span>上滑弹出胶囊库</span>
-            {activeCapsem && <span className="swipe-up-current">· {activeCapsem.nameZh}</span>}
-          </span>
+          {hintsEnabled && (
+            <span className="swipe-up-hint-row">
+              <ChevronsUp size={14} className="swipe-up-chev" />
+              <span>上滑弹出胶囊库</span>
+              {activeCapsem && <span className="swipe-up-current">· {activeCapsem.nameZh}</span>}
+            </span>
+          )}
         </button>
 
         <div className="mobile-thumb-bar">
           <div className="thumb-actions full">
-            {activeCapsem && phase !== 'inserted' && (
+            {dualmare && phase === 'transformed' && (
+              <button type="button" className="thumb-btn secondary" onClick={onSpinCapsem}>能力技</button>
+            )}
+            {isNox && phase === 'transformed' && (
+              <button type="button" className="thumb-btn secondary" onClick={onPressTop}>能力技</button>
+            )}
+            {activeCapsem && !dualmare && !isNox && phase !== 'inserted' && (
               <button
                 type="button"
                 className="thumb-btn secondary"
@@ -158,7 +208,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 title="按压触发杆"
               >
                 <HandMetal size={15} />
-                <span>压杆{leverPressCount > 0 ? `×${leverPressCount}` : ''}</span>
+                <span>{`压杆${leverPressCount > 0 ? `×${leverPressCount}` : ''}`}</span>
               </button>
             )}
 
@@ -223,19 +273,23 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
       <div className="phase-status-box">
         <div className="phase-badge">{info.title}</div>
-        <p className="phase-hint">{info.stepHint}</p>
-        {hoverPart && (
+        {hintsEnabled && <p className="phase-hint">{info.stepHint}</p>}
+        {hintsEnabled && hoverPart && (
           <div className="hover-part-pill">
             当前指向 3D 部件：
-            {hoverPart === 'lever'
-              ? activeCapsem?.modelType === 'dualmare'
-                ? '橙红顶部按钮 / 触发杆 (点击按压变身)'
-                : '触发杆 / 扳机 (点击按压)'
+            {hoverPart === 'top'
+              ? topLabel
+              : hoverPart === 'lever'
+                ? '触发杆 / 扳机 (点击按压)'
               : hoverPart === 'capsem'
                 ? activeCapsem?.modelType === 'dualmare'
                   ? '中央三叶银扇 (拖动或点击旋转)'
+                  : isNox
+                    ? isMidnight
+                      ? '双联陀螺旋转体 (拖动或点击旋转)'
+                      : 'NOX 旋转本体 (拖动或点击旋转)'
                   : isExdreamBelt
-                    ? '中央超梦胶囊 (拖动或点击旋转)'
+                    ? `中央${activeCapsem.id === 'agent' ? '特工' : activeCapsem.id === 'heart_of_impact' ? '冲击之心' : '超梦'}胶囊 (拖动或点击旋转)`
                     : '胶囊转轮 (拖动或点击旋转)'
                 : '退弹按钮 (点击卸下配件)'}
           </div>
@@ -243,42 +297,63 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       </div>
 
       <div className="panel-action-stack">
-        <button
-          type="button"
-          className={`action-btn ${phase === 'inserted' ? 'highlight' : ''}`}
-          onClick={onPressLever}
-        >
-          <HandMetal size={16} />
-          <span>
-            {activeCapsem
-              ? `按压触发杆 (Lever)${leverPressCount > 0 ? ` · 已按 ${leverPressCount} 次` : ''}`
-              : '空按触发杆 (未插胶囊)'}
-          </span>
-          <kbd>L</kbd>
-        </button>
+        {!isNox && (
+          <button
+            type="button"
+            className={`action-btn ${dualmare || phase === 'inserted' ? 'highlight' : ''}`}
+            onClick={dualmare ? onPressTop : onPressLever}
+          >
+            <HandMetal size={16} />
+            <span>
+              {dualmare ? topLabel : activeCapsem
+                ? `按压触发杆 (Lever)${leverPressCount > 0 ? ` · 已按 ${leverPressCount} 次` : ''}`
+                : '空按触发杆 (未插胶囊)'}
+            </span>
+            {!dualmare && <kbd>L</kbd>}
+          </button>
+        )}
 
         <button
           type="button"
           className={`action-btn ${
-            phase === 'henshin_ready' || phase === 'finisher_ready' || phase === 'super_finisher_ready'
+            isNox || (!dualmare && (phase === 'henshin_ready' || phase === 'finisher_ready' || phase === 'super_finisher_ready'))
               ? 'highlight'
               : ''
           }`}
-          disabled={!activeCapsem}
+          disabled={!activeCapsem || (dualmare && phase !== 'transformed')}
           onClick={onSpinCapsem}
         >
           <Disc3 size={16} />
           <span>
-            {phase === 'henshin_ready'
-              ? '旋转胶囊 · 发动变身!'
-              : phase === 'finisher_ready'
-                ? '旋转胶囊 · 发动必杀!'
-                : phase === 'super_finisher_ready'
-                  ? '旋转胶囊 · 发动超必杀!'
-                  : '旋转胶囊 (Spin / 能力技)'}
+            {dualmare ? '旋转风扇 · 能力技' : isNox
+              ? phase === 'inserted'
+                ? '旋转驱动器 (180°) · 变身待机'
+                : phase === 'henshin_ready'
+                  ? '继续旋转 (360°) · 发动变身!'
+                  : phase === 'finisher_ready'
+                    ? '继续旋转 (360°) · 发动必杀!'
+                    : '旋转驱动器 (180°) · 必杀待机'
+              : phase === 'henshin_ready'
+                ? '旋转胶囊 · 发动变身!'
+                : phase === 'finisher_ready'
+                  ? '旋转胶囊 · 发动必杀!'
+                  : phase === 'super_finisher_ready'
+                    ? '旋转胶囊 · 发动超必杀!'
+                    : '旋转胶囊 (Spin / 能力技)'}
           </span>
           <kbd>Space</kbd>
         </button>
+
+        {isNox && phase === 'transformed' && (
+          <button
+            type="button"
+            className="action-btn"
+            onClick={onPressTop}
+          >
+            <Sparkles size={16} />
+            <span>{isMidnight ? '双陀螺能力技 (Skill)' : '胶囊能力技 (Skill)'}</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -289,7 +364,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           <ArrowUpFromLine size={16} />
           <span>
             {isExdreamBelt
-              ? '卸下超梦配件 (Release)'
+              ? `卸下${activeCapsem.id === 'agent' ? '特工胶囊' : activeCapsem.id === 'heart_of_impact' ? '冲击之心胶囊' : '超梦配件'} (Release)`
               : '卸下胶囊 (Release)'}
           </span>
           <kbd>R</kbd>

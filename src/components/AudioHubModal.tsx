@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { CheckCircle2, CircleDashed, MessageSquareQuote, Music, Pause, Play, X } from 'lucide-react';
+import { MessageSquareQuote, Music, Pause, Play, X } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
-import { ACTOR_QUOTES, BGM_TRACKS, getAllExpectedSoundSlots } from '../data/capsems';
+import { ACTOR_QUOTES, BGM_TRACKS } from '../data/capsems';
 import type { ActorQuote } from '../types/driver';
 
 interface AudioHubModalProps {
@@ -19,12 +19,9 @@ export const AudioHubModal: React.FC<AudioHubModalProps> = ({
   onToggleBgm,
   onPlayQuote,
 }) => {
-  const [tab, setTab] = useState<'bgm' | 'quotes' | 'slots'>('bgm');
+  const [tab, setTab] = useState<'bgm' | 'quotes'>('bgm');
 
   if (!open) return null;
-
-  const allSlots = getAllExpectedSoundSlots();
-  const coverage = soundEngine.getCoverageStats();
 
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
@@ -52,13 +49,6 @@ export const AudioHubModal: React.FC<AudioHubModalProps> = ({
           >
             <MessageSquareQuote size={14} /> 角色台词
           </button>
-          <button
-            type="button"
-            className={`hub-tab ${tab === 'slots' ? 'active' : ''}`}
-            onClick={() => setTab('slots')}
-          >
-            音轨清单 ({coverage.installed}/{coverage.expected})
-          </button>
         </div>
 
         <div className="hub-body">
@@ -77,7 +67,7 @@ export const AudioHubModal: React.FC<AudioHubModalProps> = ({
                     <div>
                       <strong>
                         {track.titleZh}
-                        {track.isDefault && <em className="tag-badge">推荐预载</em>}
+                        {track.isDefault && <em className="tag-badge">{installed ? '已预载' : '推荐预载'}</em>}
                       </strong>
                       <span>
                         {track.titleJa} · {installed ? '原声就绪' : `待放入 public/sounds/${track.audioFile}`}
@@ -119,30 +109,6 @@ export const AudioHubModal: React.FC<AudioHubModalProps> = ({
                   </button>
                 );
               })}
-            </div>
-          )}
-
-          {tab === 'slots' && (
-            <div className="slots-wrap">
-              <div className="slots-banner">
-                严格遵守「100% TV/DX 原声、零 AI TTS / 零假合成音」策略。将音频放入 <code>public/sounds/</code> 后执行{' '}
-                <code>npm run sync-sounds</code> 即可无刷新激活对应槽位。
-              </div>
-              <div className="slots-list">
-                {allSlots.map((slot) => {
-                  const ok = soundEngine.isSlotInstalled(slot.file);
-                  return (
-                    <div key={slot.file} className={`slot-item ${ok ? 'installed' : 'pending'}`}>
-                      {ok ? <CheckCircle2 size={15} /> : <CircleDashed size={15} />}
-                      <div className="slot-meta">
-                        <code>{slot.file}</code>
-                        <span>{slot.label}</span>
-                      </div>
-                      <span className="slot-state">{ok ? '已接入' : '待放入'}</span>
-                    </div>
-                  );
-                })}
-              </div>
             </div>
           )}
         </div>

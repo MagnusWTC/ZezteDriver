@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import { CAPSEMS } from '../data/capsems';
 import type { AudioEnergy, BeltOrientation, CapsemItem, DriverPhase } from '../types/driver';
+import { BreakamDawnModel, BREAKAM_DAWN_SPECS } from './BreakamDawnModel';
 import { CapsemMesh } from './CapsemMesh';
 import { DualmareMesh } from './DualmareMesh';
 import { EXDREAM_SPECS, ExdreamDriverModel } from './ExdreamDriverModel';
+import { KnightInvokerBuckleMesh } from './KnightInvokerBuckleMesh';
+import { LORD_INVOKER_SPECS, LordInvokerModel } from './LordInvokerModel';
+import { NOX_DRIVER_SPECS, NoxDriverModel } from './NoxDriverModel';
 import { getWingCircuitTexture } from './capsemTextures';
 
 let softGlowTexture: THREE.CanvasTexture | null = null;
@@ -140,7 +144,13 @@ export class DriverModel {
   public readonly releaseHitMesh: THREE.Mesh;
   public readonly capsemMesh: CapsemMesh;
   public readonly dualmareMesh: DualmareMesh;
+  public readonly knightInvokerBuckle: KnightInvokerBuckleMesh;
   public readonly exdreamModel: ExdreamDriverModel;
+  public readonly noxModel: NoxDriverModel;
+  public readonly lordInvokerModel: LordInvokerModel;
+  public readonly breakamDawnModel: BreakamDawnModel;
+
+  private readonly smokedCoverGroup = new THREE.Group();
 
   private readonly leverPivot = new THREE.Group();
   private readonly leverFinMat: THREE.MeshPhysicalMaterial;
@@ -161,6 +171,7 @@ export class DriverModel {
 
   // Rig & animation state
   private phase: DriverPhase = 'idle';
+  private dualmareStep = 0;
   private activeCapsem: CapsemItem | null = null;
   private orientation: BeltOrientation = 'diagonal';
   private targetTiltZ = THREE.MathUtils.degToRad(21);
@@ -188,6 +199,12 @@ export class DriverModel {
     this.root.add(this.movableCoreGroup);
     this.exdreamModel = new ExdreamDriverModel();
     this.root.add(this.exdreamModel.group);
+    this.noxModel = new NoxDriverModel();
+    this.root.add(this.noxModel.group);
+    this.lordInvokerModel = new LordInvokerModel();
+    this.root.add(this.lordInvokerModel.group);
+    this.breakamDawnModel = new BreakamDawnModel();
+    this.root.add(this.breakamDawnModel.group);
 
     this.gimmickSlotGroup.position.set(0, 0, 0.34);
     this.gimmickSlotGroup.add(this.gimmickMountGroup);
@@ -457,24 +474,15 @@ export class DriverModel {
       const coverMesh = new THREE.Mesh(coverGeo, smokedCoverMat);
       // >= 0.08 Z clearance over wing LED domes & inner plate
       coverMesh.position.z = 0.48;
-      this.beltBaseGroup.add(coverMesh);
+      this.smokedCoverGroup.add(coverMesh);
     }
+    this.beltBaseGroup.add(this.smokedCoverGroup);
+
+    // DX Knight Invoker Buckle (replaces smoked cover when Erase / Void Capsem is loaded)
+    this.knightInvokerBuckle = new KnightInvokerBuckleMesh();
+    this.beltBaseGroup.add(this.knightInvokerBuckle.group);
 
     // Upper-Right Capsem Release Button (カプセム取り外しボタン — ~1 o'clock on top crown rim)
-    // Low-profile curved dark charcoal push-tab nestled cleanly inside a recessed bezel seam
-    const releaseBezelMat = new THREE.MeshPhysicalMaterial({
-      color: 0x0b0e14,
-      roughness: 0.72,
-      metalness: 0.08,
-    });
-    const releaseCollar = new THREE.Mesh(
-      new THREE.BoxGeometry(0.68, 0.22, 0.44),
-      releaseBezelMat
-    );
-    releaseCollar.position.set(1.06, 1.24, 0.14);
-    releaseCollar.rotation.z = -0.34;
-    this.beltBaseGroup.add(releaseCollar);
-
     const releaseMat = new THREE.MeshPhysicalMaterial({
       color: 0x3b4454,
       roughness: 0.28,
@@ -497,7 +505,7 @@ export class DriverModel {
     });
     releaseTabGeo.center();
 
-    this.releaseButtonGroup.position.set(1.08, 1.28, 0.14);
+    this.releaseButtonGroup.position.set(1.08, 1.28, 0.04);
     this.releaseButtonGroup.rotation.z = -0.34;
     const releaseTabMesh = new THREE.Mesh(releaseTabGeo, releaseMat);
     this.releaseButtonGroup.add(releaseTabMesh);
@@ -965,7 +973,13 @@ export class DriverModel {
     } else {
       this.targetTiltZ = this.isExdreamActive()
         ? THREE.MathUtils.degToRad(EXDREAM_SPECS.tiltDeg)
-        : THREE.MathUtils.degToRad(21);
+        : this.isNoxActive()
+          ? THREE.MathUtils.degToRad(NOX_DRIVER_SPECS.tiltDeg)
+          : this.isLordInvokerActive()
+            ? THREE.MathUtils.degToRad(LORD_INVOKER_SPECS.tiltDeg)
+            : this.isBreakamDawnActive()
+              ? THREE.MathUtils.degToRad(BREAKAM_DAWN_SPECS.tiltDeg)
+              : THREE.MathUtils.degToRad(21);
     }
   }
 
@@ -981,25 +995,97 @@ export class DriverModel {
     return this.activeCapsem?.modelType === 'dualmare';
   }
 
+  public canSpinDualmare(): boolean {
+    return this.isDualmareActive() && this.phase === 'transformed';
+  }
+
   public isExdreamActive(): boolean {
     return this.activeCapsem?.modelType === 'exdream';
   }
 
-  public setState(phase: DriverPhase, capsem: CapsemItem | null): void {
+  public isNoxActive(): boolean {
+    return this.activeCapsem?.modelType === 'nox';
+  }
+
+  public isKnightInvokerActive(): boolean {
+    return this.activeCapsem?.modelType === 'knight_invoker';
+  }
+
+  public isLordInvokerActive(): boolean {
+    return this.activeCapsem?.modelType === 'lord_invoker';
+  }
+
+  public isBreakamDawnActive(): boolean {
+    return this.activeCapsem?.modelType === 'breakam_dawn';
+  }
+
+  public setState(phase: DriverPhase, capsem: CapsemItem | null, chargeStep = 0): void {
     const prevCapsemId = this.activeCapsem?.id ?? null;
     const prevWasDualmare = this.activeCapsem?.modelType === 'dualmare';
     const prevWasExdream = this.activeCapsem?.modelType === 'exdream';
+    const prevWasNox = this.activeCapsem?.modelType === 'nox';
+    const prevWasLord = this.activeCapsem?.modelType === 'lord_invoker';
+    const prevWasDawn = this.activeCapsem?.modelType === 'breakam_dawn';
+    const releasing = this.phase === 'finisher_ready' && phase === 'transformed' && prevCapsemId === capsem?.id;
+    this.dualmareStep = capsem?.modelType === 'dualmare' ? (releasing ? 3 : chargeStep) : 0;
     this.phase = phase;
     this.activeCapsem = capsem;
+    if (this.isDualmareActive()) this.leverPressAnim = 0;
 
     const isExdream = capsem?.modelType === 'exdream';
+    const isNox = capsem?.modelType === 'nox';
+    const isKnight = capsem?.modelType === 'knight_invoker';
+    const isLord = capsem?.modelType === 'lord_invoker';
+    const isDawn = capsem?.modelType === 'breakam_dawn';
+    const isStandaloneRig = isExdream || isNox || isLord || isDawn;
+
+    if (prevWasExdream && !isExdream) this.exdreamModel.setCapsemLoaded(false, true);
+    if (prevWasNox && !isNox) this.noxModel.applyCapsem(null, 'idle', true);
+    if (prevWasLord && !isLord) this.lordInvokerModel.applyCapsem(null, 'idle', true);
+    if (prevWasDawn && !isDawn) this.breakamDawnModel.applyCapsem(null, 'idle', true);
+
     this.exdreamModel.group.visible = isExdream;
-    this.beltStrapGroup.visible = !isExdream;
-    this.beltBaseGroup.visible = !isExdream;
-    this.movableCoreGroup.visible = !isExdream;
+    this.noxModel.group.visible = isNox;
+    this.lordInvokerModel.group.visible = isLord;
+    this.breakamDawnModel.group.visible = isDawn;
+    this.beltStrapGroup.visible = !isStandaloneRig;
+    this.beltBaseGroup.visible = !isStandaloneRig;
+    this.movableCoreGroup.visible = !isStandaloneRig;
+    this.smokedCoverGroup.visible = !isKnight;
+    this.knightInvokerBuckle.group.visible = isKnight;
     this.updateTargetTilt();
 
     if (capsem) {
+      if (isLord) {
+        this.capsemMesh.group.visible = false;
+        this.dualmareMesh.group.visible = false;
+        this.themeColor.set(capsem.ledColor);
+        this.accentColor.set(capsem.accentColor);
+        this.strapColor.set(capsem.strapGlowColor);
+        const instantSeat = phase !== 'inserted' && prevCapsemId !== capsem.id;
+        this.lordInvokerModel.applyCapsem(capsem, phase, instantSeat);
+        return;
+      }
+      if (isDawn) {
+        this.capsemMesh.group.visible = false;
+        this.dualmareMesh.group.visible = false;
+        this.themeColor.set(capsem.ledColor);
+        this.accentColor.set(capsem.accentColor);
+        this.strapColor.set(capsem.strapGlowColor);
+        const instantSeat = phase !== 'inserted' && prevCapsemId !== capsem.id;
+        this.breakamDawnModel.applyCapsem(capsem, phase, instantSeat);
+        return;
+      }
+      if (isNox) {
+        this.capsemMesh.group.visible = false;
+        this.dualmareMesh.group.visible = false;
+        this.themeColor.set(capsem.ledColor);
+        this.accentColor.set(capsem.accentColor);
+        this.strapColor.set(capsem.strapGlowColor);
+        const instantSeat = phase !== 'inserted' && prevCapsemId !== capsem.id;
+        this.noxModel.applyCapsem(capsem, phase, instantSeat);
+        return;
+      }
       if (isExdream) {
         this.capsemMesh.group.visible = false;
         this.dualmareMesh.group.visible = false;
@@ -1007,7 +1093,7 @@ export class DriverModel {
         this.accentColor.set(capsem.accentColor);
         this.strapColor.set(capsem.strapGlowColor);
         const instantSeat = phase !== 'inserted' && prevCapsemId !== capsem.id;
-        // Exdream Capsem is built directly into the Exdream Driver: dock it & unfold gold wings on equip!
+        this.exdreamModel.setMountedCapsem(capsem, phase);
         this.exdreamModel.setCapsemLoaded(true, instantSeat);
         if (prevCapsemId !== capsem.id && !prevWasExdream) {
           this.exdreamModel.addSpinImpulse(-11.0);
@@ -1056,21 +1142,44 @@ export class DriverModel {
   }
 
   public triggerLeverPressAnim(): void {
+    if (this.isDualmareActive()) return;
     this.leverPressAnim = 1.0;
     if (this.isExdreamActive()) {
       this.exdreamModel.triggerGoldWingActuate();
-    } else if (this.isDualmareActive()) {
-      this.dualmareMesh.triggerButtonPress();
+    } else if (this.isNoxActive()) {
+      this.noxModel.triggerHalfRotation(1.0, 1);
+    } else if (this.isLordInvokerActive()) {
+      this.lordInvokerModel.triggerPumpPress();
+    } else if (this.isBreakamDawnActive()) {
+      this.breakamDawnModel.triggerAttackRecoil();
+    }
+  }
+
+  public triggerNoxHalfRotation(strength = 1.0, direction: 1 | -1 = 1): void {
+    if (this.isNoxActive()) {
+      this.noxModel.triggerHalfRotation(strength, direction);
     }
   }
 
   public triggerReleaseAnim(): void {
     this.releasePressAnim = 1.0;
+    if (this.isLordInvokerActive()) {
+      this.lordInvokerModel.triggerReleaseAnim();
+    } else if (this.isBreakamDawnActive()) {
+      this.breakamDawnModel.triggerReleaseAnim();
+    }
   }
 
   public triggerSpinBurst(strength = 1.0, direction: 1 | -1 = -1): void {
-    if (this.isExdreamActive()) {
+    if (this.isNoxActive()) {
+      this.noxModel.triggerFullRotation(strength, direction);
+    } else if (this.isExdreamActive()) {
       this.exdreamModel.addSpinImpulse(20.0 * strength * direction);
+    } else if (this.isLordInvokerActive()) {
+      this.lordInvokerModel.addSpinImpulse(17.0 * strength * direction);
+    } else if (this.isBreakamDawnActive()) {
+      this.breakamDawnModel.addSpinImpulse(17.5 * strength * direction);
+      this.breakamDawnModel.triggerAttackRecoil();
     } else if (this.isDualmareActive()) {
       this.dualmareMesh.addSpinImpulse(21.0 * strength * direction);
     } else {
@@ -1102,7 +1211,15 @@ export class DriverModel {
         obj === this.dualmareMesh.buttonHitMesh ||
         obj === this.exdreamModel.turbineHitMesh ||
         obj === this.exdreamModel.leverHitMesh ||
-        obj === this.exdreamModel.releaseHitMesh
+        obj === this.exdreamModel.releaseHitMesh ||
+        obj === this.noxModel.rotorHitMesh ||
+        obj === this.noxModel.releaseHitMesh ||
+        obj === this.lordInvokerModel.leverHitMesh ||
+        obj === this.lordInvokerModel.releaseHitMesh ||
+        obj === this.lordInvokerModel.capsemMesh.hitMesh ||
+        obj === this.breakamDawnModel.leverHitMesh ||
+        obj === this.breakamDawnModel.releaseHitMesh ||
+        obj === this.breakamDawnModel.capsemMesh.hitMesh
       )
         return;
       const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -1125,6 +1242,15 @@ export class DriverModel {
     if (this.isExdreamActive()) {
       return this.orientation === 'diagonal' ? 5.65 : 5.85;
     }
+    if (this.isNoxActive()) {
+      return this.orientation === 'diagonal' ? 5.45 : 5.65;
+    }
+    if (this.isLordInvokerActive()) {
+      return this.orientation === 'diagonal' ? 5.6 : 5.8;
+    }
+    if (this.isBreakamDawnActive()) {
+      return 6.35;
+    }
     // Full width including glowing translucent soft strap wings
     return this.orientation === 'diagonal' ? 5.25 : 5.45;
   }
@@ -1132,10 +1258,29 @@ export class DriverModel {
   public update(dt: number, audio: AudioEnergy): void {
     this.elapsed += dt;
     this.burstEnergy = Math.max(0, this.burstEnergy - dt * 1.45);
+    if (this.dualmareStep === 3 && !this.burstEnergy) this.dualmareStep = 0;
 
     // 1. Smooth diagonal / level orientation interpolation
     this.currentTiltZ = THREE.MathUtils.lerp(this.currentTiltZ, this.targetTiltZ, Math.min(1, dt * 7));
     this.root.rotation.z = this.currentTiltZ;
+
+    // DX NOX Driver Attachment Mode: drive the dedicated 1:1 DX NOX Driver rig
+    if (this.isNoxActive()) {
+      this.noxModel.update(dt, this.phase, audio, this.burstEnergy);
+      return;
+    }
+
+    // DX Lord Invoker Belt Mode
+    if (this.isLordInvokerActive()) {
+      this.lordInvokerModel.update(dt, this.phase, audio, this.burstEnergy);
+      return;
+    }
+
+    // DX Breakam Dawn 2-Mode Weapon Driver
+    if (this.isBreakamDawnActive()) {
+      this.breakamDawnModel.update(dt, this.phase, audio, this.burstEnergy);
+      return;
+    }
 
     // Ex-Dream Belt Attachment Mode: drive the dedicated 1:1 Exdream Driver rig
     if (this.isExdreamActive()) {
@@ -1158,14 +1303,17 @@ export class DriverModel {
 
     // Positive rotation.z swings the LEFT blade tip DOWNWARD into the housing (pressed!)
     // At loaded rest (effectiveLift = 1.0, pressCurve = 0): rotation.z = 0.0 (exact 1:1 silhouette!)
-    const effectiveLift = Math.max(0.15, this.leverPopAmount - pressCurve * 0.82);
+    // Dualmare physically holds the lever at the bottom of its normal stroke.
+    const locked = this.isDualmareActive();
+    const stroke = locked ? 1 : pressCurve;
+    const effectiveLift = Math.max(0.15, (locked ? 1 : this.leverPopAmount) - stroke * 0.82);
     this.leverPivot.position.set(-1.08, 1.48, 0.1);
-    this.leverPivot.rotation.z = (1 - effectiveLift) * 0.24 + pressCurve * 0.12;
+    this.leverPivot.rotation.z = (1 - effectiveLift) * 0.24 + stroke * 0.12;
 
     // 3. Release button spring feedback
     this.releasePressAnim = Math.max(0, this.releasePressAnim - dt * 5.2);
     const relDepth = Math.sin(this.releasePressAnim * Math.PI) * 0.1;
-    this.releaseButtonGroup.position.set(1.08 - relDepth * 0.34, 1.28 - relDepth * 0.94, 0.14);
+    this.releaseButtonGroup.position.set(1.08 - relDepth * 0.34, 1.28 - relDepth * 0.94, 0.04);
 
     // 4. Graceful continuous 3D Capsem / Dualmare arc-insertion animation into the driver bay
     if (this.activeCapsem) {
@@ -1245,7 +1393,9 @@ export class DriverModel {
       // ALL 9 LEDs SUPER ILLUMINATION! (Ex-Dream Rise triggers official rainbow mirror-ball LED!)
       frontBaseIntensity = 1.75 + burst * 1.15 + audioBoost * 0.7;
       strapLitFactor = 1.0 + burst * 0.65 + audioBoost * 0.35;
-      if (this.activeCapsem?.rainbowLed) {
+      if (this.dualmareStep === 3 && burst > 0) {
+        activeWingColor = activeStrapColor = this.amberColor;
+      } else if (this.activeCapsem?.rainbowLed) {
         const hue = (this.elapsed * 0.65) % 1;
         this.tempColor.setHSL(hue, 0.92, 0.56);
         activeWingColor = this.tempColor;
@@ -1256,7 +1406,12 @@ export class DriverModel {
       const alt = 0.5 + 0.5 * Math.sin(this.elapsed * 13);
       frontBaseIntensity = 1.65 + alt * 0.65 + audioBoost * 0.5;
       strapLitFactor = 0.92 + alt * 0.45;
-      this.tempColor.copy(this.themeColor).lerp(this.amberColor, 0.72 * alt + 0.2);
+      if (locked) {
+        // Dualmare confirms the first press in violet and the second in blue.
+        activeWingColor = this.tempColor.setHex(this.dualmareStep === 2 ? 0x50acff : 0xb289ff);
+      } else {
+        this.tempColor.copy(this.themeColor).lerp(this.amberColor, 0.72 * alt + 0.2);
+      }
       activeStrapColor = this.tempColor;
     } else if (this.phase === 'super_finisher_ready') {
       // 4+ press Over Banish Overdrive: blazing prismatic strobe across all 9 LEDs!
@@ -1289,7 +1444,7 @@ export class DriverModel {
           : 0.78 + 0.28 * Math.sin(this.elapsed * 9.5 - rank * 0.95);
 
       const ledColor =
-        this.phase === 'finisher_ready' && rank === 2 ? this.amberColor : activeWingColor;
+        !locked && this.phase === 'finisher_ready' && rank === 2 ? this.amberColor : activeWingColor;
       const intensity = frontBaseIntensity * wave;
       led.coreMat.emissive.copy(ledColor);
       led.coreMat.emissiveIntensity = intensity;
@@ -1302,7 +1457,7 @@ export class DriverModel {
     this.wingGlowMat.opacity = THREE.MathUtils.clamp(frontBaseIntensity * 0.24, 0.05, 0.56);
 
     // Update Lever (Triggam) status glow — distinct bright emerald-to-amber pulse during Finisher charge!
-    if (this.phase === 'finisher_ready') {
+    if (!locked && this.phase === 'finisher_ready') {
       const fPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 9.5);
       this.leverFinMat.emissive.copy(this.leverFinMat.color).lerp(this.amberColor, fPulse);
       this.leverFinMat.emissiveIntensity = 0.18 + fPulse * 1.15;
@@ -1363,7 +1518,7 @@ export class DriverModel {
       if (this.activeCapsem.modelType === 'dualmare') {
         this.dualmareMesh.setGlowIntensity(
           capGlow,
-          this.phase === 'super_finisher_ready' ? activeWingColor : undefined
+          this.phase === 'finisher_ready' || (this.dualmareStep === 3 && burst > 0) ? activeWingColor : undefined
         );
       } else {
         this.capsemMesh.setGlowIntensity(
@@ -1371,6 +1526,10 @@ export class DriverModel {
           this.phase === 'super_finisher_ready' ? activeWingColor : undefined
         );
       }
+    }
+
+    if (this.isKnightInvokerActive()) {
+      this.knightInvokerBuckle.updateGlow(activeWingColor, frontBaseIntensity);
     }
 
     // Dynamic Scene Point Lights (capped so center bay never overexposes Capsem face!)

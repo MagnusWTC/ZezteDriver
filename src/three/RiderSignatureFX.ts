@@ -1,7 +1,13 @@
 import * as THREE from 'three';
-import type { CapsemItem } from '../types/driver';
+import type { AudioEnergy, CapsemItem } from '../types/driver';
+import { CatastromMagmaFX } from './CatastromMagmaFX';
 import { type RiderVfxArchetype, isZeztzFinisherEligible, resolveRiderVfxArchetype } from './CinematicDirector';
 import type { BurstKind } from './DreamEnergyFX';
+import { ExdreamPrismFX } from './ExdreamPrismFX';
+import { OrdermCrystalFX } from './OrdermCrystalFX';
+import { PlasmaStormFX } from './PlasmaStormFX';
+import { ZeztzElementalStageFX } from './ZeztzElementalStageFX';
+import { ZzzFinisherFX } from './ZzzFinisherFX';
 
 // ============================================================================
 // PROCEDURAL SHOW-ACCURATE TEXTURES (Cached once, zero external 404 risk)
@@ -363,21 +369,82 @@ export class RiderSignatureFX {
   private readonly sphereGeo = new THREE.SphereGeometry(0.32, 14, 12);
   private readonly coneGeo = new THREE.ConeGeometry(0.46, 1.55, 14, 1, true);
 
+  private readonly catastromMagma = new CatastromMagmaFX();
+  private readonly exdreamPrism = new ExdreamPrismFX();
+  private readonly ordermCrystal = new OrdermCrystalFX();
+  private readonly plasmaStorm = new PlasmaStormFX();
+  private readonly elementalStage = new ZeztzElementalStageFX();
+  private readonly zzzFinisher = new ZzzFinisherFX();
+
   private currentImpactBoost = 0;
   private finisherDimElapsed = -1;
   private finisherDimDuration = 1.85;
 
+  constructor() {
+    this.root.add(this.catastromMagma.root);
+    this.root.add(this.exdreamPrism.root);
+    this.root.add(this.ordermCrystal.root);
+    this.root.add(this.plasmaStorm.root);
+    this.root.add(this.elementalStage.root);
+    this.root.add(this.zzzFinisher.root);
+  }
+
+  /** Precompile all dedicated GLSL signature FX shaders at startup to avoid first-finisher hitching. */
+  public precompile(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    const engines = [
+      this.catastromMagma.root,
+      this.exdreamPrism.root,
+      this.ordermCrystal.root,
+      this.plasmaStorm.root,
+      this.elementalStage.root,
+      this.zzzFinisher.root,
+    ];
+    const prevVis = engines.map((g) => g.visible);
+    const zzzChildVis: boolean[] = [];
+    this.zzzFinisher.root.children.forEach((c) => {
+      zzzChildVis.push(c.visible);
+      c.visible = true;
+    });
+    for (const g of engines) g.visible = true;
+    try {
+      renderer.compile(this.root, camera);
+    } catch {
+      // ignore if WebGL context is still warming up
+    }
+    engines.forEach((g, i) => {
+      g.visible = prevVis[i];
+    });
+    this.zzzFinisher.root.children.forEach((c, i) => {
+      c.visible = zzzChildVis[i];
+    });
+  }
+
   public getImpactBoost(): number {
-    return this.currentImpactBoost;
+    return Math.max(this.currentImpactBoost, this.zzzFinisher.getImpactBoost());
   }
 
   /** Returns 0..1 dramatic backdrop dimming intensity during finisher climax */
   public getFinisherDimFactor(): number {
-    if (this.finisherDimElapsed < 0 || this.finisherDimElapsed >= this.finisherDimDuration) return 0;
-    const t = this.finisherDimElapsed / this.finisherDimDuration;
-    if (t < 0.16) return t / 0.16;
-    if (t < 0.68) return 1.0;
-    return Math.max(0, 1 - (t - 0.68) / 0.32);
+    let baseDim = 0;
+    if (this.finisherDimElapsed >= 0 && this.finisherDimElapsed < this.finisherDimDuration) {
+      const t = this.finisherDimElapsed / this.finisherDimDuration;
+      if (t < 0.16) baseDim = t / 0.16;
+      else if (t < 0.68) baseDim = 1.0;
+      else baseDim = Math.max(0, 1 - (t - 0.68) / 0.32);
+    }
+    return Math.max(baseDim, this.zzzFinisher.getDimBoost());
+  }
+
+  public syncFinisherAudioDuration(totalDurationSec: number): void {
+    this.zzzFinisher.syncAudioDuration(totalDurationSec);
+  }
+
+  public onFinisherAudioEnded(): void {
+    this.zzzFinisher.onAudioEnded();
+  }
+
+  public cancelFinisher(): void {
+    this.zzzFinisher.cancel();
   }
 
   public triggerSignature(kind: BurstKind, capsem: CapsemItem, direction: 1 | -1 = -1): void {
@@ -397,6 +464,7 @@ export class RiderSignatureFX {
 
     if (isFinisher) {
       if (!isZeztzFinisherEligible(capsem)) return;
+      this.zzzFinisher.trigger(capsem, isSuper);
       this.spawnFinisherSignature(archetype, capsem, isSuper, direction);
     }
   }
@@ -409,7 +477,16 @@ export class RiderSignatureFX {
     const acc = capsem.accentColor;
 
     if (archetype === 'zeztz_plasma') {
+      this.plasmaStorm.trigger('ability');
       this.spawnLightningCluster(4, col, acc, 0, 0.65);
+    } else if (archetype === 'zeztz_catastrom') {
+      this.catastromMagma.trigger('ability');
+      this.spawnSlashArc('#ff5a14', 0.04, 0.62, -0.5, 2.0, 4.6, 0.14);
+    } else if (archetype === 'zeztz_orderm') {
+      this.ordermCrystal.trigger('ability');
+    } else if (archetype === 'zeztz_exdream') {
+      this.exdreamPrism.trigger('ability');
+      this.spawnBillboard(getZzzStampTexture(), '#ffe898', new THREE.Vector3(0, 0, 1.85), 0.06, 0.92, 1.4, 3.6, 0.45, true, 0.85);
     } else if (archetype === 'nox_wolf') {
       this.spawnSlashArc(col, 0, 0.55, -0.4, 2.2, 4.4, 0.12);
       this.spawnSlashArc(acc, 0.08, 0.55, 0.4, 2.0, 4.2, -0.18);
@@ -469,7 +546,8 @@ export class RiderSignatureFX {
       }
 
       case 'zeztz_plasma': {
-        // High-voltage golden lightning arcs crackling across the stage + glowing Z bolt
+        // High-voltage golden lightning storm + crackling arcs + glowing Z bolt
+        this.plasmaStorm.trigger('henshin');
         this.spawnLightningCluster(8, col, acc, 0.05, 1.25);
         this.spawnLightningCluster(6, '#ffffff', col, 0.55, 0.95);
         this.spawnBillboard(getZGlyphTexture(), col, new THREE.Vector3(0, 0, 1.9), 0.45, 1.2, 1.1, 4.2, 0.15, true, 0.95);
@@ -478,30 +556,33 @@ export class RiderSignatureFX {
       }
 
       case 'zeztz_catastrom': {
-        // Dualmare Catastrom: Volcanic magma flame ribbons + twin fiery wing slashes
-        this.spawnDreamRibbons(6, col, acc, 0.0, 1.45, dir);
-        this.spawnSlashArc(col, 0.35, 1.05, -0.65, 2.2, 5.4, 0.4);
-        this.spawnSlashArc(acc, 0.45, 1.05, 0.65, 2.2, 5.4, -0.4);
-        this.spawnShatterBurst(22, col, acc, 0.55, 1.2, false, false);
-        this.scheduledPulses.push({ delay: 0.55, strength: 0.58 });
+        // Dualmare Catastrom: Photorealistic GLSL volcanic caldera crust fissure + sculpted molten lava wings + pyroclastic plume & basalt bombs!
+        this.finisherDimElapsed = 0;
+        this.finisherDimDuration = 1.62;
+        this.catastromMagma.trigger('henshin');
+        this.spawnSlashArc('#ff4410', 0.36, 0.92, -0.68, 2.2, 5.6, 0.35);
+        this.spawnSlashArc('#ffc438', 0.46, 0.92, 0.68, 2.2, 5.6, -0.35);
+        this.scheduledPulses.push({ delay: 0.14, strength: 0.42 }, { delay: 0.52, strength: 0.72 });
         break;
       }
 
       case 'zeztz_orderm': {
-        // Dualmare Orderm: Ice-blue crystalline astrolabe & geometric reconstruction lattice
-        this.spawnHoloCylinder(col, 0.0, 1.5, 3.0, 5.6, true);
-        this.spawnBillboard(getAuthoritySigilTexture(), acc, new THREE.Vector3(0, 0, 1.75), 0.25, 1.35, 1.6, 4.8, 1.4, true, 0.88);
-        this.spawnShatterBurst(18, col, '#ffffff', 0.55, 1.2, true, false);
-        this.scheduledPulses.push({ delay: 0.55, strength: 0.52 });
+        // Dualmare Orderm: Photorealistic GLSL glacial Voronoi floor + refractive crystal wings + polar astrolabe!
+        this.finisherDimElapsed = 0;
+        this.finisherDimDuration = 1.62;
+        this.ordermCrystal.trigger('henshin');
+        this.scheduledPulses.push({ delay: 0.16, strength: 0.42 }, { delay: 0.52, strength: 0.72 });
         break;
       }
 
       case 'zeztz_exdream': {
-        // Final Form Ex-Dream: Iridescent rainbow mirror-ball volumetric rays + prismatic ZZZ crest
-        this.spawnRainbowMirrorRays(10, 0.05, 1.65);
-        this.spawnBillboard(getZzzStampTexture(), '#ffffff', new THREE.Vector3(0, 0, 1.8), 0.45, 1.35, 1.5, 5.0, 0.85, true, 0.94);
-        this.spawnRainbowShatterBurst(26, 0.55, 1.35);
-        this.scheduledPulses.push({ delay: 0.55, strength: 0.62 });
+        // Final Form Ex-Dream: Celestial Aurora Horizon + Sculpted Champagne-Gold & Diamond Wings +
+        // Optical Prism Halos + Thin-Film Iridescent Shock-Dome + Cut Diamond Dispersion Crystals + Mirror-Ball God-Rays!
+        this.finisherDimElapsed = 0;
+        this.finisherDimDuration = 1.92;
+        this.exdreamPrism.trigger('henshin');
+        this.spawnBillboard(getZzzStampTexture(), '#fff2c2', new THREE.Vector3(0, 0, 1.85), 0.46, 1.4, 1.6, 5.2, 0.52, true, 0.92);
+        this.scheduledPulses.push({ delay: 0.16, strength: 0.42 }, { delay: 0.48, strength: 0.78 });
         break;
       }
 
@@ -565,13 +646,15 @@ export class RiderSignatureFX {
 
     switch (archetype) {
       case 'zeztz_physicam': {
-        // SHOW-ACCURATE ZEZTZ (ZZZ) RIDER KICK!
+        // SHOW-ACCURATE ZEZTZ (ZZZ) RIDER KICK + Crimson kinetic shockwave floor & Mach shell!
+        this.elementalStage.trigger('physicam', col, acc, isSuper);
         this.spawnZeztzRiderKick(col, acc, isSuper, false, false);
         break;
       }
 
       case 'zeztz_technolom': {
-        // Tech-Stream Rider Kick: Holo tunnel + lock-on reticle + cyan Z-kick dive + digital shatter
+        // Tech-Stream Rider Kick: Cyber-matrix GLSL floor + holo tunnel + lock-on reticle + cyan Z-kick dive!
+        this.elementalStage.trigger('technolom', col, acc, isSuper);
         this.spawnHoloCylinder(col, 0.0, 1.45, 2.8, 5.4, true);
         this.spawnBillboard(getReticleTexture(), acc, new THREE.Vector3(0, 0, 2.1), 0.05, 1.18, 3.6, 1.3, 2.8, true, 0.92);
         this.spawnZeztzRiderKick(col, acc, isSuper, false, false);
@@ -579,7 +662,8 @@ export class RiderSignatureFX {
       }
 
       case 'zeztz_esprim': {
-        // Esprim Harmonic Banish Kick: Sequential emerald hex-prism gates pierced by Z-kick -> crystal petal shatter!
+        // Esprim Harmonic Banish Kick: Emerald hex-harmonic GLSL floor + prism gates + crystal petal shatter!
+        this.elementalStage.trigger('esprim', col, acc, isSuper);
         for (let i = 0; i < 3; i++) {
           this.spawnBillboard(
             getHexGateTexture(),
@@ -599,14 +683,16 @@ export class RiderSignatureFX {
       }
 
       case 'zeztz_paradigm': {
-        // Paradigm Gravity Collapse Kick: Singularity implosion -> Z-kick inversion blast!
+        // Paradigm Gravity Collapse Kick: Singularity accretion GLSL floor + gravity implosion + Z-kick inversion blast!
+        this.elementalStage.trigger('paradigm', col, acc, isSuper);
         this.spawnGravityWell(col, acc, 0.0, 1.18, Math.round(24 * mult));
         this.spawnZeztzRiderKick(col, acc, isSuper, false, false);
         break;
       }
 
       case 'zeztz_plasma': {
-        // Inazuma Plasma Thunderbolt Rider Kick: Crackling 3D golden lightning + hyper-speed Z-kick!
+        // Inazuma Plasma Thunderbolt Rider Kick: GLSL Ionized Storm + Corona Dome + crackling 3D golden lightning + Z-kick!
+        this.plasmaStorm.trigger(isSuper ? 'superFinisher' : 'finisher');
         this.spawnLightningCluster(Math.round(8 * mult), col, acc, 0.05, 1.15);
         this.spawnLightningCluster(Math.round(10 * mult), '#ffffff', col, 1.18, 1.25);
         this.spawnZeztzRiderKick(col, acc, isSuper, false, false);
@@ -614,40 +700,37 @@ export class RiderSignatureFX {
       }
 
       case 'zeztz_catastrom': {
-        // Catastrom Crush: Twin 3D volcanic flame wings + magma fissure eruption + triple X-slashes + obsidian shatter!
-        this.spawnCatastromVolcanicWings(col, acc, isSuper);
-        this.spawnSlashArc(col, 0.32, 0.85, -0.78, 2.2, 6.2, 0.25);
-        this.spawnSlashArc(acc, 0.50, 0.85, 0.78, 2.4, 6.4, -0.25);
+        // Catastrom Crush: Photorealistic GLSL volcanic caldera eruption + molten basalt wings + pyroclastic smoke + magma bombs & lava spatters!
+        this.catastromMagma.trigger(isSuper ? 'superFinisher' : 'finisher');
+        this.spawnSlashArc('#ff3a0c', 0.32, 0.85, -0.78, 2.2, 6.2, 0.25);
+        this.spawnSlashArc('#ffb830', 0.50, 0.85, 0.78, 2.4, 6.4, -0.25);
         this.spawnSlashArc('#ff5518', 0.70, 0.92, 0.0, 2.8, 7.2, 0.08);
-        this.spawnShatterBurst(Math.round(22 * mult), '#ff2214', '#ffb830', 1.06, 1.35, false, false);
-        this.scheduledPulses.push({ delay: 0.52, strength: 0.52 }, { delay: 1.06, strength: 0.92 });
+        this.scheduledPulses.push({ delay: 0.52, strength: 0.56 }, { delay: 1.04, strength: 0.95 });
         this.spawnZeztzRiderKick(col, acc, isSuper, false, false);
         break;
       }
 
       case 'zeztz_orderm': {
-        // Orderm Pierce: Triple counter-rotating 3D ice-blue astrolabe + converging orbital judgment laser cage + crystal prism shatter!
-        this.spawnOrdermAstrolabeMatrix(col, acc, isSuper);
-        this.scheduledPulses.push({ delay: 0.48, strength: 0.46 }, { delay: 1.06, strength: 0.86 });
+        // Orderm Pierce: Photorealistic GLSL glacial Voronoi floor + refractive crystal wings + 3-layer polar astrolabe + judgment lasers!
+        this.ordermCrystal.trigger(isSuper ? 'superFinisher' : 'finisher');
+        this.scheduledPulses.push({ delay: 0.48, strength: 0.52 }, { delay: 1.04, strength: 0.92 });
         this.spawnZeztzRiderKick(col, acc, isSuper, true, false);
         break;
       }
 
       case 'zeztz_exdream': {
-        // Final Form Ex-Dream Grand Banish: 4-Base Capsem Resonance Orbs + 7 Rainbow Aurora Ribbons + Mirror-Ball Dome + Prismatic Z-Kick!
-        this.spawnExdreamFourFormResonance(isSuper);
-        this.spawnRainbowMirrorRays(isSuper ? 14 : 10, 0.08, 2.35);
-        this.scheduledPulses.push({ delay: 0.62, strength: 0.62 }, { delay: 1.06, strength: 1.0 });
-        this.spawnZeztzRiderKick('#48fff0', '#ff64c8', isSuper, false, true);
-        if (isSuper) {
-          this.spawnShatterBurst(32, '#ffe878', '#48fff0', 1.24, 1.55, true, true);
-        }
+        // Final Form Ex-Dream Grand Banish: 4-Base Capsem Resonance Orbs + Optical GLSL Aurora/Golden-Crystal Wings/Prism Shock-Dome/Cut Diamonds + Prismatic Z-Kick!
+        this.exdreamPrism.trigger(isSuper ? 'superFinisher' : 'finisher');
+        this.spawnExdreamFourFormResonance();
+        this.scheduledPulses.push({ delay: 0.48, strength: 0.56 }, { delay: 1.04, strength: 0.98 });
+        this.spawnZeztzRiderKick('#48fff0', '#ffe898', isSuper, false, true);
         break;
       }
 
       case 'nox_shadow': {
-        // Dark Zeztz (darkness) uses Zeztz Rider Kick with dark-abyss energy palette!
+        // Dark Zeztz (darkness) uses Zeztz Rider Kick + abyssal nightmare rift GLSL stage!
         if (capsem.id === 'darkness') {
+          this.elementalStage.trigger('darkness', col, acc, isSuper);
           this.spawnZeztzRiderKick(col, acc, isSuper, false, false);
         }
         break;
@@ -683,12 +766,38 @@ export class RiderSignatureFX {
       new THREE.Vector3(0.0, -0.05, 5.2), // Lunges right into the camera lens at 1.05s to shatter the screen!
     ]);
 
-    // Glowing pre-lock Z vector line (bloom-safe opacity)
-    const guideGeo = new THREE.TubeGeometry(zCurve, 44, isSuper ? 0.068 : 0.048, 8, false);
-    const guideMat = new THREE.MeshBasicMaterial({
-      color: accentHex,
+    // Glowing pre-lock Z vector line with GLSL flowing plasma energy bands & Fresnel edge glow!
+    const guideGeo = new THREE.TubeGeometry(zCurve, 56, isSuper ? 0.085 : 0.062, 10, false);
+    const guideMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uAlpha: { value: 0.9 },
+        uColorA: { value: new THREE.Color(colorHex) },
+        uColorB: { value: new THREE.Color(accentHex) },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uAlpha;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        varying vec2 vUv;
+        void main() {
+          float flow = 0.5 + 0.5 * sin(vUv.x * 46.0 - uTime * 24.0 + vUv.y * 6.28318);
+          float pulseHead = exp(-pow((vUv.x - fract(uTime * 1.45)) / 0.14, 2.0));
+          vec3 col = mix(uColorA, uColorB, flow * 0.75);
+          col += vec3(1.0) * (pow(flow, 3.0) * 0.55 + pulseHead * 0.85);
+          float edgeFade = sin(vUv.x * 3.14159265);
+          gl_FragColor = vec4(col, uAlpha * edgeFade * (0.55 + 0.45 * flow + pulseHead * 0.35));
+        }
+      `,
       transparent: true,
-      opacity: 0.58,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -698,9 +807,9 @@ export class RiderSignatureFX {
     this.ribbons.push({
       mesh: guideMesh,
       geo: guideGeo,
-      mat: guideMat,
+      mat: guideMat as unknown as THREE.MeshBasicMaterial,
       age: 0,
-      duration: 1.15,
+      duration: 1.18,
       spinVel: new THREE.Vector3(0, 0, 0),
       maxScale: 1.06,
     });
@@ -1250,39 +1359,7 @@ export class RiderSignatureFX {
     });
   }
 
-  private spawnRainbowMirrorRays(count: number, delay: number, duration: number): void {
-    for (let i = 0; i < count; i++) {
-      const color = RAINBOW_HEX[i % RAINBOW_HEX.length];
-      const geo = new THREE.ConeGeometry(0.45, 7.5, 10, 1, true);
-      const mat = new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.36,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      const ang = (i / count) * Math.PI * 2;
-      mesh.position.set(0, 0, 0.3);
-      mesh.rotation.set(Math.sin(ang) * 0.95, Math.cos(ang) * 0.55, ang);
-      mesh.visible = false;
-      mesh.renderOrder = 21;
-      this.root.add(mesh);
-
-      this.cylinders.push({
-        mesh,
-        geo,
-        mat,
-        age: -delay - (i % 3) * 0.04,
-        duration,
-        spinY: (i % 2 === 0 ? 1 : -1) * 1.4,
-        scaleFrom: new THREE.Vector3(0.4, 0.25, 0.4),
-        scaleTo: new THREE.Vector3(1.2, 1.15, 1.2),
-        baseOpacity: 0.36,
-      });
-    }
-  }
+  // Ex-Dream volumetric mirror-ball prism rays are driven by the dedicated GLSL engine in ExdreamPrismFX.ts
 
   private spawnGlitchSlabs(count: number, colorHex: string, accentHex: string, delay: number, duration: number): void {
     const tex = getGlitchBarTexture();
@@ -1309,187 +1386,42 @@ export class RiderSignatureFX {
   // BOSS / UPGRADE / FINAL FORM BESPOKE 3D FINISHER SPECTACLES
   // ==========================================================================
 
-  /** Catastrom: Sculpted 3D twin volcanic crimson/gold blade-wings + rising magma fissure pillar */
-  private spawnCatastromVolcanicWings(col: string, acc: string, isSuper: boolean): void {
-    const featherCount = isSuper ? 6 : 4;
-    for (const side of [-1, 1] as const) {
-      for (let i = 0; i < featherCount; i++) {
-        const t = i / Math.max(1, featherCount - 1);
-        const span = 3.2 + t * 2.4;
-        const lift = 2.1 - t * 2.5;
-        const curve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(side * 0.65, 0.1 - t * 0.35, -0.65),
-          new THREE.Vector3(side * (span * 0.48), lift * 0.65 + 0.45, -1.15 - t * 0.25),
-          new THREE.Vector3(side * span, lift, -0.45 - t * 0.3),
-        ]);
-        const geo = new THREE.TubeGeometry(curve, 24, 0.095 - t * 0.015, 7, false);
-        const mat = new THREE.MeshBasicMaterial({
-          color: i % 2 === 0 ? col : acc,
-          transparent: true,
-          opacity: 0,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.renderOrder = 26;
-        this.root.add(mesh);
-        this.ribbons.push({
-          mesh,
-          geo,
-          mat,
-          age: -0.04 * i,
-          duration: isSuper ? 1.75 : 1.45,
-          spinVel: new THREE.Vector3(0, 0, side * (0.06 - t * 0.04)),
-          maxScale: 1.24,
-        });
-      }
-    }
+  // Catastrom volcanic magma & Orderm glacial crystal effects are driven by dedicated GLSL engines
+  // in CatastromMagmaFX.ts and OrdermCrystalFX.ts respectively.
 
-    // Rising molten fissure pillar erupting behind the belt
-    const fissureGeo = new THREE.CylinderGeometry(0.95, 2.2, 8.5, 16, 1, true);
-    const fissureMat = new THREE.MeshBasicMaterial({
-      color: '#ff3410',
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const fissure = new THREE.Mesh(fissureGeo, fissureMat);
-    fissure.position.set(0, -0.4, -1.35);
-    fissure.renderOrder = 23;
-    this.root.add(fissure);
-    this.cylinders.push({
-      mesh: fissure,
-      geo: fissureGeo,
-      mat: fissureMat,
-      age: -0.05,
-      duration: 1.45,
-      scaleFrom: new THREE.Vector3(0.45, 0.25, 0.45),
-      scaleTo: new THREE.Vector3(1.65, 1.3, 1.65),
-      spinY: 2.2,
-      baseOpacity: 0.38,
-    });
-  }
-
-  /** Orderm: Triple counter-rotating 3D ice-blue astrolabe + converging orbital judgment lasers */
-  private spawnOrdermAstrolabeMatrix(col: string, acc: string, isSuper: boolean): void {
-    // 3 staggered counter-rotating astrolabe & hex-prism layers
-    const layerDefs = [
-      { z: -0.9, s0: 2.2, s1: 5.4, spin: 1.45, delay: 0.0, tex: getAuthoritySigilTexture(), c: col },
-      { z: 0.65, s0: 4.8, s1: 2.2, spin: -2.1, delay: 0.12, tex: getHexGateTexture(), c: acc },
-      { z: 1.95, s0: 1.6, s1: 4.2, spin: 2.6, delay: 0.24, tex: getAuthoritySigilTexture(), c: '#ffffff' },
-    ];
-    for (const l of layerDefs) {
-      this.spawnBillboard(
-        l.tex,
-        l.c,
-        new THREE.Vector3(0, 0, l.z),
-        l.delay,
-        isSuper ? 1.55 : 1.32,
-        l.s0,
-        l.s1,
-        l.spin,
-        true,
-        0.84
-      );
-    }
-
-    // Converging orbital judgment laser lattice (6–8 precision beams slicing into the center!)
-    const beamCount = isSuper ? 8 : 6;
-    for (let i = 0; i < beamCount; i++) {
-      const angle = (i / beamCount) * Math.PI * 2 + Math.PI / beamCount;
-      const beamGeo = new THREE.CylinderGeometry(0.032, 0.032, 9.6, 8, 1, true);
-      const beamMat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? '#d8f6ff' : col,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const beam = new THREE.Mesh(beamGeo, beamMat);
-      beam.position.set(Math.cos(angle) * 2.1, Math.sin(angle) * 2.1, 0.85);
-      beam.rotation.z = angle + Math.PI / 2;
-      beam.rotation.x = 0.22;
-      beam.renderOrder = 27;
-      this.root.add(beam);
-      this.cylinders.push({
-        mesh: beam,
-        geo: beamGeo,
-        mat: beamMat,
-        age: -(0.22 + i * 0.045),
-        duration: 1.05,
-        scaleFrom: new THREE.Vector3(0.4, 0.15, 0.4),
-        scaleTo: new THREE.Vector3(1.5, 1.15, 1.5),
-        spinY: 0,
-        baseOpacity: 0.72,
-      });
-    }
-  }
-
-  /** Ex-Dream: 4-Base Capsem Resonance Orbs spiraling into core + 7 flowing rainbow aurora ribbons */
-  private spawnExdreamFourFormResonance(isSuper: boolean): void {
+  /** Ex-Dream: 4-Base Capsem Resonance Orbs (Impact / Stream / Recovery / Wonder) spiraling gracefully into core */
+  private spawnExdreamFourFormResonance(): void {
     const baseFour = [
-      { color: '#ff2438', accent: '#ff8a70', angle: 0 }, // Impact
-      { color: '#22a6ff', accent: '#7cf2ff', angle: Math.PI * 0.5 }, // Stream
-      { color: '#1ee880', accent: '#a8ffd0', angle: Math.PI }, // Recovery
-      { color: '#a84cff', accent: '#e0a8ff', angle: Math.PI * 1.5 }, // Wonder
+      { color: '#ff2438', accent: '#ff9078', angle: 0 }, // Impact
+      { color: '#22b8ff', accent: '#8cf8ff', angle: Math.PI * 0.5 }, // Stream
+      { color: '#1ee880', accent: '#b4ffd8', angle: Math.PI }, // Recovery
+      { color: '#b45cff', accent: '#e4b8ff', angle: Math.PI * 1.5 }, // Wonder
     ];
 
-    // 4-category resonance orbs orbiting & converging into the central Ex-Dream core (0.0 -> 0.68s)
+    // 4-category resonance orbs orbiting & converging into the central Ex-Dream mirror-ball core (0.0 -> 0.72s)
     for (let i = 0; i < baseFour.length; i++) {
       const f = baseFour[i];
       const pts: THREE.Vector3[] = [];
-      for (let s = 0; s <= 10; s++) {
-        const u = s / 10;
-        const radius = THREE.MathUtils.lerp(4.4, 0.15, Math.pow(u, 1.35));
-        const ang = f.angle + u * Math.PI * 2.6;
-        const z = THREE.MathUtils.lerp(-1.2, 0.85, u);
+      for (let s = 0; s <= 12; s++) {
+        const u = s / 12;
+        const radius = THREE.MathUtils.lerp(4.6, 0.14, Math.pow(u, 1.35));
+        const ang = f.angle + u * Math.PI * 2.65;
+        const z = THREE.MathUtils.lerp(-1.25, 0.85, u);
         pts.push(new THREE.Vector3(Math.cos(ang) * radius, Math.sin(ang) * radius * 0.72, z));
       }
       const curve = new THREE.CatmullRomCurve3(pts);
-      this.spawnPathComet(curve, f.color, f.accent, 0.02 + i * 0.05, 0.68);
-    }
-
-    // 7 flowing 3D Rainbow Aurora Ribbons sweeping around the Ex-Dream belt
-    const rainbow = ['#ff3868', '#ff9824', '#ffe830', '#38f088', '#30e8ff', '#6c68ff', '#e050ff'];
-    for (let i = 0; i < rainbow.length; i++) {
-      const phase = (i / rainbow.length) * Math.PI * 2;
-      const pts: THREE.Vector3[] = [];
-      for (let s = 0; s <= 12; s++) {
-        const u = s / 12;
-        const ang = phase + u * Math.PI * 1.45;
-        const rad = 2.6 + Math.sin(u * Math.PI) * (isSuper ? 2.4 : 1.7);
-        const y = (u - 0.5) * 4.4 + Math.sin(ang * 2) * 0.55;
-        pts.push(new THREE.Vector3(Math.cos(ang) * rad, y, Math.sin(ang) * rad * 0.55 - 0.4));
-      }
-      const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 32, isSuper ? 0.068 : 0.05, 7, false);
-      const mat = new THREE.MeshBasicMaterial({
-        color: rainbow[i],
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.renderOrder = 26;
-      this.root.add(mesh);
-      this.ribbons.push({
-        mesh,
-        geo,
-        mat,
-        age: -0.06 * i,
-        duration: isSuper ? 2.15 : 1.75,
-        spinVel: new THREE.Vector3(0.18, 0.85, 0.25),
-        maxScale: 1.32,
-      });
+      this.spawnPathComet(curve, f.color, f.accent, 0.02 + i * 0.05, 0.72);
     }
   }
 
   // ==========================================================================
   // PER-FRAME UPDATE (Dynamically oriented to live camera!)
   // ==========================================================================
-  public update(dt: number, camera: THREE.Camera): void {
+  public update(
+    dt: number,
+    camera: THREE.PerspectiveCamera,
+    audio: AudioEnergy = { bass: 0, mid: 0, high: 0, overall: 0 }
+  ): void {
     // 0. Dramatic finisher dim envelope
     if (this.finisherDimElapsed >= 0) {
       this.finisherDimElapsed += dt;
@@ -1508,6 +1440,14 @@ export class RiderSignatureFX {
         this.scheduledPulses.splice(i, 1);
       }
     }
+
+    // 0c. Update dedicated GLSL signature VFX engines
+    this.catastromMagma.update(dt);
+    this.exdreamPrism.update(dt);
+    this.ordermCrystal.update(dt, camera);
+    this.plasmaStorm.update(dt);
+    this.elementalStage.update(dt);
+    this.zzzFinisher.update(dt, camera, audio);
 
     // 1. Update camera-aware billboards (ZZZ glyphs, reticles, hex gates, authority sigils, glitch slabs)
     for (let i = this.billboards.length - 1; i >= 0; i--) {
@@ -1688,7 +1628,13 @@ export class RiderSignatureFX {
       r.mesh.rotation.x += r.spinVel.x * dt;
       r.mesh.rotation.y += r.spinVel.y * dt;
       r.mesh.rotation.z += r.spinVel.z * dt;
-      r.mat.opacity = Math.sin(norm * Math.PI) * 0.9;
+      const envOpacity = Math.sin(norm * Math.PI) * 0.9;
+      if (r.mat instanceof THREE.ShaderMaterial) {
+        if (r.mat.uniforms.uTime) r.mat.uniforms.uTime.value = r.age;
+        if (r.mat.uniforms.uAlpha) r.mat.uniforms.uAlpha.value = envOpacity;
+      } else {
+        r.mat.opacity = envOpacity;
+      }
     }
   }
 }

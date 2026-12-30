@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
-import { Disc3, Sparkles, X } from 'lucide-react';
+import { Disc3, Lock, Sparkles, X } from 'lucide-react';
 import { getCapsemThumbnailUrl } from '../three/capsemTextures';
 import type { CapsemItem } from '../types/driver';
 
 interface CapsemInspectorModalProps {
   capsem: CapsemItem | null;
+  locked?: boolean;
   onClose: () => void;
   onInsert: (capsem: CapsemItem) => void;
 }
 
 export const CapsemInspectorModal: React.FC<CapsemInspectorModalProps> = ({
   capsem,
+  locked = false,
   onClose,
   onInsert,
 }) => {
@@ -91,10 +93,12 @@ export const CapsemInspectorModal: React.FC<CapsemInspectorModalProps> = ({
                   <span>必杀技</span>
                   <strong>{capsem.callouts.finisher}</strong>
                 </div>
-                <div className="spec-row">
-                  <span>超必杀</span>
-                  <strong>{capsem.callouts.superFinisher}</strong>
-                </div>
+                {capsem.callouts.superFinisher && (
+                  <div className="spec-row">
+                    <span>超必杀</span>
+                    <strong>{capsem.callouts.superFinisher}</strong>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -114,13 +118,19 @@ export const CapsemInspectorModal: React.FC<CapsemInspectorModalProps> = ({
                 onClose();
               }}
             >
-              <Sparkles size={15} />
+              {locked ? <Lock size={15} /> : <Sparkles size={15} />}
               <span>
-                {capsem.modelType === 'exdream'
-                  ? '切换超梦驱动器形态'
-                  : capsem.modelType === 'dualmare'
-                    ? '装备翼装配件'
-                    : '装填此胶囊'}
+                {locked
+                  ? '关注作者解锁装填'
+                  : capsem.modelType === 'exdream'
+                    ? (capsem.id === 'agent'
+                      ? '装填特工胶囊'
+                      : capsem.id === 'heart_of_impact'
+                      ? '装填冲击之心胶囊'
+                      : '切换超梦驱动器形态')
+                    : capsem.modelType === 'dualmare'
+                      ? '装备翼装配件'
+                      : '装填此胶囊'}
               </span>
             </button>
           </div>

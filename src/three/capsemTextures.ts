@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CapsemItem, PixelAnimKind } from '../types/driver';
+import { renderAgentThumbnail } from './AgentCapsemMesh';
 import { drawExdreamCapsemEmblem } from './ExdreamCapsemMesh';
 
 const pixelStripCache = new Map<string, { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture }>();
@@ -48,7 +49,83 @@ function drawPixelFrame(
   const dark = '#161b26';
   const gold = '#ffe066';
 
-  if (kind === 'impact' || kind === 'transform') {
+  if (kind === 'heart_of_impact') {
+    // 1:1 Official Heart of Impact Capsem pixel art: crimson-amber backdrop, leaping 8-bit
+    // Zeztz (crimson/black armor + emerald chest light), white curved speed arcs & gold sparkles!
+    const bg = ctx.createLinearGradient(x0, y0, x0, y0 + h);
+    bg.addColorStop(0.0, '#781422');
+    bg.addColorStop(0.65, '#9e2620');
+    bg.addColorStop(1.0, '#c8841a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(x0 + 3, y0, w - 3, h);
+
+    const bounce = frame % 2 === 0 ? 0 : 1;
+    const red = '#e62e3c';
+    const emerald = '#2ee8a6';
+    const armor = '#1e2430';
+
+    // White curved motion arcs on left & right sides (signature official graphic)
+    for (let i = 0; i < 6; i++) {
+      const ly = 3 + i + (frame % 2 === 0 ? 0 : 1);
+      const lx = i < 2 || i > 4 ? 2 : 1;
+      plot(lx, ly, white);
+      plot(lx + 1, ly + 1, '#ffd4d8');
+      const rx = i < 2 || i > 4 ? 13 : 14;
+      plot(rx, ly, white);
+    }
+
+    // Golden 4-point pixel sparkles
+    const sparkles: [number, number][] =
+      frame % 2 === 0
+        ? [[4, 5], [12, 3], [11, 11], [6, 13]]
+        : [[3, 8], [12, 6], [10, 13], [5, 3]];
+    for (const [sx, sy] of sparkles) {
+      plot(sx, sy, gold);
+      plot(sx, Math.max(1, sy - 1), white);
+    }
+
+    // Helmet (red crest + emerald forehead + dark visor)
+    plot(7, 2 + bounce, red);
+    plot(8, 2 + bounce, emerald);
+    plot(6, 3 + bounce, red);
+    plot(7, 3 + bounce, red);
+    plot(8, 3 + bounce, white);
+    plot(9, 3 + bounce, red);
+    plot(7, 4 + bounce, armor);
+    plot(8, 4 + bounce, armor);
+
+    // Torso (black suit + bright emerald chest core + crimson diagonal belt)
+    for (let y = 5; y <= 8; y++) {
+      for (let x = 6; x <= 9; x++) {
+        plot(x, y + bounce, armor);
+      }
+    }
+    plot(7, 5 + bounce, emerald);
+    plot(8, 5 + bounce, emerald);
+    plot(7, 6 + bounce, emerald);
+    plot(8, 6 + bounce, '#84ffcf');
+    plot(6, 7 + bounce, red);
+    plot(7, 7 + bounce, red);
+    plot(8, 8 + bounce, red);
+
+    // Raised punching fist (right arm up-right) & left arm back
+    plot(10, 4 + bounce, armor);
+    plot(11, 3 + bounce, armor);
+    plot(11, 2 + bounce, white);
+    plot(10, 2 + bounce, armor);
+    plot(5, 6 + bounce, armor);
+    plot(4, 7 + bounce, red);
+
+    // Dynamic leaping legs (wide stride matching official running/leaping pose)
+    plot(5, 9 + bounce, armor);
+    plot(4, 10 + bounce, red);
+    plot(3, 11 + bounce, red);
+    plot(3, 12 + bounce, white);
+    plot(9, 9 + bounce, armor);
+    plot(10, 10 + bounce, red);
+    plot(11, 10 + bounce, red);
+    plot(10, 11 + bounce, armor);
+  } else if (kind === 'impact' || kind === 'transform') {
     const mainCol = kind === 'transform' ? '#ff8224' : '#ff3044';
     const armUp = frame === 0 || frame === 1;
     const bounce = frame % 2 === 0 ? 0 : 1;
@@ -1209,7 +1286,12 @@ export function getCapsemThumbnailUrl(capsem: CapsemItem): string {
   if (capsem.modelType === 'dualmare') {
     return renderDualmareThumbnail(capsem);
   }
-  if (capsem.modelType === 'exdream') {
+  if (capsem.id === 'agent') {
+    const url = renderAgentThumbnail();
+    thumbnailCache.set(capsem.id, url);
+    return url;
+  }
+  if (capsem.id === 'exdream') {
     return renderExdreamThumbnail(capsem);
   }
 
@@ -1253,6 +1335,19 @@ export function getCapsemThumbnailUrl(capsem: CapsemItem): string {
     ctx.moveTo(cx + offset, cy + 36);
     ctx.lineTo(cx + offset * 0.65, cy + r);
     ctx.stroke();
+  }
+
+  // Heart of Impact signature rose-crimson glitter flakes embedded in pearl-white caps
+  if (capsem.id === 'heart_of_impact') {
+    for (let i = 0; i < 130; i++) {
+      const a = i * 2.39996;
+      const dist = 42 + ((i * 37) % 62);
+      const gx = cx + Math.cos(a) * dist;
+      const gy = cy + Math.sin(a) * dist;
+      if (Math.abs(gy - cy) < 42) continue;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(186, 26, 62, 0.88)' : i % 3 === 1 ? 'rgba(255, 118, 152, 0.85)' : 'rgba(255, 224, 130, 0.78)';
+      ctx.fillRect(gx, gy, i % 4 === 0 ? 3.5 : 2.2, i % 4 === 0 ? 3.5 : 2.2);
+    }
   }
 
   // Clear equatorial rotating drum band

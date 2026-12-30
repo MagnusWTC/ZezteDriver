@@ -1,20 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronsDown, ChevronUp, Clock, Eye, Search, Star, X } from 'lucide-react';
+import { ChevronDown, ChevronsDown, ChevronUp, Clock, Eye, Lock, Search, Star, X } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import { CAPSEMS } from '../data/capsems';
 import { getCapsemThumbnailUrl } from '../three/capsemTextures';
 import type { CapsemCategory, CapsemItem } from '../types/driver';
+import { isFreeTrialCapsem } from '../utils/bilibiliToy';
 import { haptics } from '../utils/haptics';
 import { clientToStagePoint } from '../utils/orientation';
 
 interface CapsemDrawerProps {
   isCompact: boolean;
   forcedLandscape?: boolean;
+  lowEndMode?: boolean;
+  hintsEnabled?: boolean;
   isOpen: boolean;
   onToggleOpen: (open: boolean) => void;
   activeCapsemId: string | null;
   favorites: string[];
   recentIds: string[];
+  followLocked?: boolean;
   onToggleFavorite: (id: string) => void;
   onSelectCapsem: (capsem: CapsemItem) => void;
   onSwipeInsertCapsem: (capsem: CapsemItem, releaseX: number, releaseY: number) => void;
@@ -30,16 +34,20 @@ const CATEGORIES: { id: 'all' | CapsemCategory; label: string }[] = [
   { id: 'paradigm', label: '范式' },
   { id: 'upgrade', label: '强化·最终' },
   { id: 'rival', label: '暗黑·敌役' },
+  { id: 'legend', label: '传说骑士' },
 ];
 
 export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
   isCompact,
   forcedLandscape = false,
+  lowEndMode = false,
+  hintsEnabled = true,
   isOpen,
   onToggleOpen,
   activeCapsemId,
   favorites,
   recentIds,
+  followLocked = false,
   onToggleFavorite,
   onSelectCapsem,
   onSwipeInsertCapsem,
@@ -50,7 +58,12 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [onlyRecent, setOnlyRecent] = useState(false);
   const [query, setQuery] = useState('');
+  const [lowEndThumbs, setLowEndThumbs] = useState<Record<string, string>>({});
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const carouselRef = useRef<HTMLDivElement>(null);
+  const filterRowRef = useRef<HTMLDivElement>(null);
+  const suppressClickRef = useRef(false);
+  const inertiaRafRef = useRef(0);
 
   // Global touch swipe-up insertion state (works on phones, tablets, touch laptops!)
   const [dragGhost, setDragGhost] = useState<{
@@ -63,42 +76,64 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
   const [dragCloseOffsetY, setDragCloseOffsetY] = useState(0);
 
   const touchStateRef = useRef<{
+    active: boolean;
+    scrollTarget: HTMLDivElement | null;
     capsem: CapsemItem | null;
     startX: number;
     startY: number;
+    lastX: number;
+    lastTime: number;
+    velocityX: number;
     lockedAxis: 'none' | 'x' | 'up' | 'down';
     currentX: number;
     currentY: number;
+    scrolled: boolean;
   }>({
+    active: false,
+    scrollTarget: null,
     capsem: null,
     startX: 0,
     startY: 0,
+    lastX: 0,
+    lastTime: 0,
+    velocityX: 0,
     lockedAxis: 'none',
     currentX: 0,
     currentY: 0,
+    scrolled: false,
   });
 
   useEffect(() => {
+    const cancelInertia = () => {
+      if (inertiaRafRef.current) {
+        window.cancelAnimationFrame(inertiaRafRef.current);
+        inertiaRafRef.current = 0;
+      }
+    };
+
     const onTouchMove = (e: TouchEvent) => {
       const st = touchStateRef.current;
-      if (!st.capsem || e.touches.length === 0) return;
+      if (!st.active || e.touches.length === 0) return;
       const t = e.touches[0];
       const pt = clientToStagePoint(t.clientX, t.clientY, forcedLandscape);
       const dx = pt.x - st.startX;
       const dy = pt.y - st.startY;
 
       if (st.lockedAxis === 'none') {
-        if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
-          if (Math.abs(dx) > Math.abs(dy)) {
+        if (Math.abs(dx) > 8 || Math.abs(dy) > 10) {
+          if (Math.abs(dx) >= Math.abs(dy)) {
             st.lockedAxis = 'x';
-            return;
-          }
-          if (dy < -10) {
+            st.lastX = pt.x;
+            st.lastTime = performance.now();
+            st.velocityX = 0;
+          } else if (st.capsem && dy < -10) {
             st.lockedAxis = 'up';
-          } else if (isCompact && isOpen && dy > 12) {
+          } else if (st.capsem && isCompact && isOpen && dy > 12) {
             st.lockedAxis = 'down';
           } else {
+            st.active = false;
             st.capsem = null;
+            st.scrollTarget = null;
             return;
           }
         } else {
@@ -106,7 +141,26 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
         }
       }
 
-      if (st.lockedAxis === 'up') {
+      if (st.lockedAxis === 'x') {
+        // In CSS 90° forced-landscape mode, native horizontal scroll & touch-action: pan-x break
+        // on mobile WebViews because physical finger motion is along the Y axis. Drive scrollLeft directly.
+        if (forcedLandscape && st.scrollTarget) {
+          e.preventDefault();
+          const now = performance.now();
+          const stepDx = pt.x - st.lastX;
+          const dt = Math.max(now - st.lastTime, 1);
+          st.scrollTarget.scrollLeft -= stepDx;
+          st.velocityX = stepDx / dt;
+          st.lastX = pt.x;
+          st.lastTime = now;
+          if (Math.abs(dx) > 8) {
+            st.scrolled = true;
+          }
+        }
+        return;
+      }
+
+      if (st.lockedAxis === 'up' && st.capsem) {
         e.preventDefault();
         st.currentX = pt.x;
         st.currentY = pt.y;
@@ -119,7 +173,7 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
           ready,
         });
         onDragCapsemStateChange?.({ capsem: st.capsem, ready });
-      } else if (st.lockedAxis === 'down') {
+      } else if (st.lockedAxis === 'down' && st.capsem) {
         e.preventDefault();
         st.currentY = pt.y;
         const pullDown = Math.max(0, pt.y - st.startY);
@@ -129,7 +183,31 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
 
     const onTouchEnd = () => {
       const st = touchStateRef.current;
-      if (st.capsem && st.lockedAxis === 'up') {
+      if (!st.active) return;
+
+      if (st.lockedAxis === 'x' && forcedLandscape && st.scrollTarget) {
+        if (st.scrolled) {
+          suppressClickRef.current = true;
+          window.setTimeout(() => {
+            suppressClickRef.current = false;
+          }, 90);
+        }
+        const targetEl = st.scrollTarget;
+        let vel = st.velocityX * 16; // px per ~60fps frame
+        if (Math.abs(vel) > 0.6) {
+          cancelInertia();
+          const stepInertia = () => {
+            targetEl.scrollLeft -= vel;
+            vel *= 0.92;
+            if (Math.abs(vel) > 0.4) {
+              inertiaRafRef.current = window.requestAnimationFrame(stepInertia);
+            } else {
+              inertiaRafRef.current = 0;
+            }
+          };
+          inertiaRafRef.current = window.requestAnimationFrame(stepInertia);
+        }
+      } else if (st.capsem && st.lockedAxis === 'up') {
         const lift = st.startY - st.currentY;
         if (lift > 68) {
           onSwipeInsertCapsem(st.capsem, st.currentX, st.currentY);
@@ -141,8 +219,11 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
           onToggleOpen(false);
         }
       }
+      st.active = false;
+      st.scrollTarget = null;
       st.capsem = null;
       st.lockedAxis = 'none';
+      st.scrolled = false;
       setDragGhost(null);
       setDragCloseOffsetY(0);
       onDragCapsemStateChange?.(null);
@@ -152,6 +233,7 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
     window.addEventListener('touchend', onTouchEnd);
     window.addEventListener('touchcancel', onTouchEnd);
     return () => {
+      cancelInertia();
       window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('touchend', onTouchEnd);
       window.removeEventListener('touchcancel', onTouchEnd);
@@ -159,18 +241,51 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
   }, [forcedLandscape, isCompact, isOpen, onDragCapsemStateChange, onSwipeInsertCapsem, onToggleOpen]);
 
   const filteredCapsems = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = query.trim().toLowerCase().replace(/^(增压|推射器|推进器|booster)\s*(胶囊)?$/, 'booster');
     return CAPSEMS.filter((item) => {
       if (category !== 'all' && item.category !== category) return false;
       if (onlyFavorites && !favorites.includes(item.id)) return false;
       if (onlyRecent && !recentIds.includes(item.id)) return false;
       if (q) {
-        const hay = `${item.code} ${item.nameJa} ${item.nameZh} ${item.nameEn} ${item.formNameJa} ${item.formNameZh}`.toLowerCase();
+        const hay = `${item.code} ${item.nameJa} ${item.nameZh} ${item.nameEn} ${item.formNameJa} ${item.formNameZh} ${item.formNameEn}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
   }, [category, onlyFavorites, onlyRecent, query, favorites, recentIds]);
+
+  // Low-end mobile devices only: generate Capsem PNG thumbnails in small rAF batches when the drawer opens
+  // to avoid a single-frame spike of ~30 offscreen canvases + PNG encodes knocking out WebGL in Bilibili WebView.
+  useEffect(() => {
+    if (!lowEndMode || !isOpen) return;
+    const missing = filteredCapsems.filter((item) => !lowEndThumbs[item.id]);
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    let cursor = 0;
+    let rafId = 0;
+
+    const step = () => {
+      if (cancelled) return;
+      const batch: Record<string, string> = {};
+      const end = Math.min(cursor + 3, missing.length);
+      for (let i = cursor; i < end; i++) {
+        const item = missing[i];
+        batch[item.id] = getCapsemThumbnailUrl(item);
+      }
+      cursor = end;
+      setLowEndThumbs((prev) => ({ ...prev, ...batch }));
+      if (cursor < missing.length) {
+        rafId = window.requestAnimationFrame(step);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => {
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [lowEndMode, isOpen, filteredCapsems, lowEndThumbs]);
 
   const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     // Event Filter Guard: never swallow taps on buttons/inputs inside the drawer header!
@@ -233,19 +348,23 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
               aria-label="下滑隐藏胶囊库"
             >
               <span className="drawer-grabber" aria-hidden="true" />
-              <span className="swipe-down-hint-row">
-                <ChevronsDown size={13} className="swipe-down-chev" />
-                <span>下滑隐藏胶囊库</span>
-              </span>
+              {hintsEnabled && (
+                <span className="swipe-down-hint-row">
+                  <ChevronsDown size={13} className="swipe-down-chev" />
+                  <span>下滑隐藏胶囊库</span>
+                </span>
+              )}
             </button>
           )}
 
           <div className="drawer-top-row">
             <div className="drawer-title-group">
               <span className="drawer-title">CAPSEM TRAY // 胶囊库</span>
-              <span className="drawer-sub-hint">
-                {isCompact ? '下滑隐藏 · 点击装填 · 上滑胶囊抛入腰带' : '点击装填 · 触摸向上滑动抛入驱动器'}
-              </span>
+              {hintsEnabled && (
+                <span className="drawer-sub-hint">
+                  {isCompact ? '下滑隐藏 · 点击装填 · 上滑胶囊抛入腰带' : '点击装填 · 触摸向上滑动抛入驱动器'}
+                </span>
+              )}
             </div>
 
             <div className="drawer-search-wrap">
@@ -291,7 +410,39 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
           </div>
 
           {isOpen && (
-            <div className="drawer-filter-row">
+            <div
+              ref={filterRowRef}
+              className="drawer-filter-row"
+              onTouchStart={(e) => {
+                if (!forcedLandscape || e.touches.length !== 1) return;
+                if (inertiaRafRef.current) {
+                  window.cancelAnimationFrame(inertiaRafRef.current);
+                  inertiaRafRef.current = 0;
+                }
+                const t = e.touches[0];
+                const pt = clientToStagePoint(t.clientX, t.clientY, forcedLandscape);
+                touchStateRef.current = {
+                  active: true,
+                  scrollTarget: filterRowRef.current,
+                  capsem: null,
+                  startX: pt.x,
+                  startY: pt.y,
+                  lastX: pt.x,
+                  lastTime: performance.now(),
+                  velocityX: 0,
+                  lockedAxis: 'none',
+                  currentX: pt.x,
+                  currentY: pt.y,
+                  scrolled: false,
+                };
+              }}
+              onClickCapture={(e) => {
+                if (suppressClickRef.current) {
+                  e.stopPropagation();
+                  e.preventDefault();
+                }
+              }}
+            >
               {CATEGORIES.map((cat) => (
                 <button
                   key={cat.id}
@@ -343,11 +494,35 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
 
         {isOpen && (
           <div
+            ref={carouselRef}
             className="capsem-carousel"
             onWheel={(e) => {
               if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
                 e.currentTarget.scrollLeft += e.deltaY;
               }
+            }}
+            onTouchStart={(e) => {
+              if (!forcedLandscape || e.touches.length !== 1 || touchStateRef.current.active) return;
+              if (inertiaRafRef.current) {
+                window.cancelAnimationFrame(inertiaRafRef.current);
+                inertiaRafRef.current = 0;
+              }
+              const t = e.touches[0];
+              const pt = clientToStagePoint(t.clientX, t.clientY, forcedLandscape);
+              touchStateRef.current = {
+                active: true,
+                scrollTarget: carouselRef.current,
+                capsem: null,
+                startX: pt.x,
+                startY: pt.y,
+                lastX: pt.x,
+                lastTime: performance.now(),
+                velocityX: 0,
+                lockedAxis: 'none',
+                currentX: pt.x,
+                currentY: pt.y,
+                scrolled: false,
+              };
             }}
           >
             {filteredCapsems.length === 0 ? (
@@ -358,33 +533,52 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
                 const isFav = favorites.includes(capsem.id);
                 const isDualmare = capsem.modelType === 'dualmare';
                 const isExdream = capsem.modelType === 'exdream';
-                const thumbUrl = getCapsemThumbnailUrl(capsem);
+                const isKnight = capsem.modelType === 'knight_invoker';
+                const isLord = capsem.modelType === 'lord_invoker';
+                const isDawn = capsem.modelType === 'breakam_dawn';
+                const isLocked = followLocked && !isFreeTrialCapsem(capsem.id);
+                const thumbUrl = lowEndMode ? lowEndThumbs[capsem.id] : getCapsemThumbnailUrl(capsem);
 
                 return (
                   <div
                     key={capsem.id}
-                    className={`capsem-card ${isActive ? 'active' : ''} ${isDualmare || isExdream ? 'dualmare-card' : ''}`}
+                    className={`capsem-card ${isActive ? 'active' : ''} ${isDualmare || isExdream ? 'dualmare-card' : ''} ${isLocked ? 'locked' : ''}`}
                     style={{ ['--card-accent' as string]: capsem.ledColor }}
                     onMouseEnter={() => soundEngine.prefetchCapsem(capsem)}
                     onTouchStart={(e) => {
                       soundEngine.prefetchCapsem(capsem);
                       if (e.touches.length !== 1) return;
+                      if (inertiaRafRef.current) {
+                        window.cancelAnimationFrame(inertiaRafRef.current);
+                        inertiaRafRef.current = 0;
+                      }
                       const t = e.touches[0];
                       const pt = clientToStagePoint(t.clientX, t.clientY, forcedLandscape);
                       touchStateRef.current = {
+                        active: true,
+                        scrollTarget: carouselRef.current,
                         capsem,
                         startX: pt.x,
                         startY: pt.y,
+                        lastX: pt.x,
+                        lastTime: performance.now(),
+                        velocityX: 0,
                         lockedAxis: 'none',
                         currentX: pt.x,
                         currentY: pt.y,
+                        scrolled: false,
                       };
                     }}
-                    onClick={() => onSelectCapsem(capsem)}
+                    onClick={() => {
+                      if (suppressClickRef.current) return;
+                      onSelectCapsem(capsem);
+                    }}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget || (isActive && e.key === ' ')) return;
                       if (e.key === 'Enter' || e.key === ' ') {
+                        e.stopPropagation();
                         e.preventDefault();
                         onSelectCapsem(capsem);
                       }
@@ -395,6 +589,14 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
                         {capsem.code}
                         {isDualmare && <span className="capsem-unit-tag">翼装</span>}
                         {isExdream && <span className="capsem-unit-tag">配件</span>}
+                        {isKnight && <span className="capsem-unit-tag">扣具</span>}
+                        {isLord && <span className="capsem-unit-tag">领主</span>}
+                        {isDawn && <span className="capsem-unit-tag">双剑</span>}
+                        {isLocked && (
+                          <span className="capsem-lock-tag">
+                            <Lock size={9} /> 关注
+                          </span>
+                        )}
                       </span>
                       <div className="capsem-card-tools">
                         <button
@@ -423,7 +625,17 @@ export const CapsemDrawer: React.FC<CapsemDrawerProps> = ({
                     </div>
 
                     <div className="capsem-thumb-wrap">
-                      <img src={thumbUrl} alt={capsem.nameZh} className="capsem-thumb" draggable={false} />
+                      {thumbUrl ? (
+                        <img src={thumbUrl} alt={capsem.nameZh} className="capsem-thumb" draggable={false} />
+                      ) : (
+                        <span
+                          className="capsem-thumb-placeholder"
+                          style={{
+                            background: `radial-gradient(circle at 35% 30%, #ffffff99, ${capsem.ledColor} 58%, #0b101c 100%)`,
+                          }}
+                          aria-hidden="true"
+                        />
+                      )}
                     </div>
 
                     <div className="capsem-info">

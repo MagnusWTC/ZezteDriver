@@ -94,7 +94,8 @@ const TRANSITION_FRAGMENT = /* glsl */ `
     // Dream ripple waves + Exoskim horizontal scan lines
     float ripple = sin(dist * 26.0 - uTime * 11.0 + uProgress * 18.0) * 0.5 + 0.5;
     float scan = sin((vUv.y * 90.0) + uTime * 16.0) * 0.5 + 0.5;
-    float streak = pow(0.5 + 0.5 * sin(angle * 8.0 + uTime * 4.0), 3.0);
+    float streakBase = max(0.5 + 0.5 * sin(angle * 8.0 + uTime * 4.0), 0.0);
+    float streak = streakBase * streakBase * streakBase;
     float gridNoise = hash(floor(vUv * 48.0) + floor(uTime * 12.0));
 
     vec3 col = mix(uColorA, uColorB, ripple * 0.65 + streak * 0.35);
@@ -133,15 +134,20 @@ const RING_FRAGMENT = /* glsl */ `
     // Primary shockwave plasma ring + crisp inner cyber-segmented CODE rune ring
     float outerR = 0.78;
     float outerThick = mix(0.13, 0.032, uAge);
-    float outerRing = exp(-pow((r - outerR) / max(outerThick, 0.015), 2.0));
+    float outerDist = (r - outerR) / max(outerThick, 0.015);
+    float outerRing = exp(-(outerDist * outerDist));
 
     float innerR = 0.54;
     float innerThick = mix(0.055, 0.018, uAge);
     float innerSegs = smoothstep(0.12, 0.32, sin(a * 12.0 + uTime * 9.0));
-    float innerRing = exp(-pow((r - innerR) / max(innerThick, 0.012), 2.0)) * (0.35 + 0.65 * innerSegs);
+    float innerDist = (r - innerR) / max(innerThick, 0.012);
+    float innerRing = exp(-(innerDist * innerDist)) * (0.35 + 0.65 * innerSegs);
 
     // Radial energy flare spokes
-    float spokes = pow(0.5 + 0.5 * sin(a * 16.0 - uTime * 14.0), 4.0) * exp(-pow((r - 0.66) / 0.22, 2.0)) * 0.45;
+    float spokeWave = max(0.5 + 0.5 * sin(a * 16.0 - uTime * 14.0), 0.0);
+    float spokeWave2 = spokeWave * spokeWave;
+    float spokeDist = (r - 0.66) / 0.22;
+    float spokes = (spokeWave2 * spokeWave2) * exp(-(spokeDist * spokeDist)) * 0.45;
 
     // Differentiated pattern by Capsem element style
     float pattern = 1.0;
@@ -309,9 +315,14 @@ export class DreamEnergyFX {
   public precompile(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
     this.curtainMesh.visible = true;
     this.curtainMat.uniforms.uProgress.value = 0.5;
-    renderer.compile(this.root, camera);
-    this.curtainMesh.visible = false;
-    this.curtainMat.uniforms.uProgress.value = 1.0;
+    try {
+      renderer.compile(this.root, camera);
+    } catch {
+      // ignore if WebGL context is still warming up or lost
+    } finally {
+      this.curtainMesh.visible = false;
+      this.curtainMat.uniforms.uProgress.value = 1.0;
+    }
   }
 
   /**

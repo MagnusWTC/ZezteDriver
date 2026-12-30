@@ -9,8 +9,8 @@ interface ShortcutHelpModalProps {
 const SHORTCUTS: { keys: string[]; desc: string }[] = [
   { keys: ['1', '2', '3', '4'], desc: '快速装填四系基础胶囊（冲击 / 激流 / 恢复 / 奇迹）' },
   { keys: ['Q', 'E'], desc: '切换上一枚 / 下一枚 Capsem 胶囊' },
-  { keys: ['L'], desc: '按压触发杆（1次觉醒待机 · 3次必杀 · 4次超必杀）' },
-  { keys: ['Space', 'Enter'], desc: '旋转中央胶囊（变身 / 能力技 / 发动必杀）' },
+  { keys: ['L'], desc: '按压触发杆（灾厄、秩序装填后锁定）' },
+  { keys: ['Space', 'Enter'], desc: '旋转中央胶囊（灾厄、秩序仅限能力技，变身与必杀请按胶囊顶部）' },
   { keys: ['R', 'Backspace'], desc: '退弹胶囊 · 解除变身' },
   { keys: ['V'], desc: '切换腰带姿态（斜跨胸戴 ↔ 水平展示）' },
   { keys: ['?'], desc: '打开 / 关闭快捷键一览' },
